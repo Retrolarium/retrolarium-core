@@ -28,6 +28,9 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(pyproject, cmake_version())
         self.assertEqual(pyproject, retrolarium_core.__version__)
         self.assertEqual(pyproject, core_tool.RLCORE_VERSION)
+        heading = re.search(r"^## (\d+\.\d+\.\d+)\b", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(heading)
+        self.assertEqual(pyproject, heading.group(1))
 
     def test_rlcore_prints_the_generated_version(self) -> None:
         main = (ROOT / "cli" / "main.cpp").read_text(encoding="utf-8")

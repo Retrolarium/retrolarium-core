@@ -11,4 +11,4 @@ and the disassembler both build on it.
 # The one version of retrolarium-core: pyproject.toml and CMakeLists.txt's
 # project(VERSION), from which rlcore reports it, carry the same number
 # (tests/python/test_version.py); retrolarium_core.tool checks rlcore against it.
-__version__ = "0.5.0"
+__version__ = "0.6.0"

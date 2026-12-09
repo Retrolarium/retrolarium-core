@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # repository.
 [project]
 name = "retrolarium-core"
-version = "0.5.0"
+version = "0.6.0"
 description = "ROM containers, the disassembly manifest contract and the rlcore bridge for Retrolarium"
 readme = "README.md"
 requires-python = ">=3.11"

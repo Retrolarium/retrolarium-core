@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-09
 
 - Refuse Enigma maps beyond the decoder's 64 KiB limit and validate redundant
   Nemesis code tables without quadratic work in the number of duplicates.
@@ -10,6 +10,8 @@
   Drive compression in the shared C++ implementation.
 - Run Python/native tests through one portable runner, checking CTest command
   arguments and expected exit codes. Share formatters and repository guards.
+- Select x86 native payloads for a 32-bit Windows Python, including when the
+  operating system itself is 64-bit.
 
 ## 0.5.0
 
