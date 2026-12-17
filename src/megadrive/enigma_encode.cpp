@@ -3,29 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
-#include <unordered_map>
-#include <utility>
 
 namespace retrolarium::core {
 namespace {
-
-// One emitted command: its mode and its repeat field. The tile words it
-// writes inline (modes 4 to 6 one, mode 7 a literal run) are the map's own
-// from the command's position, read when it is written.
-struct Command final {
-    int mode = 0;
-    int repeat = 0;
-};
-
-// A memoised decision: the cheapest command to emit at a position, and the
-// state it leads to.
-struct Decision final {
-    int cost = 0;
-    Command command;
-    std::size_t nextPosition = 0;
-    int nextIncTile = 0;
-    bool terminal = false;
-};
 
 std::vector<int> wordsFromBytes(const std::vector<std::uint8_t>& data) {
     if (data.size() % 2 != 0) {
@@ -48,116 +28,80 @@ int runLength(const std::vector<int>& values, std::size_t position, int step) {
     return length;
 }
 
-// A command the search may emit at a state: its own cost and the state it
-// leads to, whose best cost adds to it.
-struct Candidate final {
-    int cost = 0;
-    Command command;
-    std::size_t nextPosition = 0;
-    int nextIncTile = 0;
-};
-
+// A command consumes 1..16 words. Keep costs for just the next 16 positions
+// plus the row being filled, and one byte per decision for reconstruction.
+// An incrementing tile absent from the whole input cannot match again, so
+// all such values share one additional column with no increment commands.
 class Solver final {
 public:
-    Solver(const std::vector<int>& values, int bitsCount) : values_(values), bitsCount_(bitsCount) {}
-
-    // Elements of an unordered_map keep their address through a rehash, so
-    // a reference handed to a caller survives later inserts.
-    //
-    // The search is the oracle's recursion walked on an explicit stack: a
-    // state's candidates are listed in the oracle's order, each waits for the
-    // state it leads to, and ties keep the first. A map as long as a plane
-    // (thousands of words) would otherwise nest that many native calls.
-    const Decision& solve(std::size_t position, int incTile) {
-        if (const auto found = memo_.find(key(position, incTile)); found != memo_.end()) {
-            return found->second;
+    Solver(const std::vector<int>& values, const std::vector<int>& distinct, int bitsCount)
+        : stride_(distinct.size() + 1), columns_(65536, distinct.size()) {
+        constexpr std::size_t kMaxStates = 1u << 24;
+        if (values.size() * distinct.size() > kMaxStates) {
+            throw EnigmaError("Enigma search exceeds 16777216 states (word count times distinct words)");
         }
-        std::vector<Frame> stack;
-        stack.push_back(open(position, incTile));
-        while (!stack.empty()) {
-            Frame& frame = stack.back();
-            if (frame.next < frame.candidates.size()) {
-                const Candidate& candidate = frame.candidates[frame.next];
-                const auto child = memo_.find(key(candidate.nextPosition, candidate.nextIncTile));
-                if (child == memo_.end()) {
-                    // Opened after the reference is used: push_back may move frames.
-                    Frame opened = open(candidate.nextPosition, candidate.nextIncTile);
-                    stack.push_back(std::move(opened));
-                    continue;
-                }
-                const int cost = candidate.cost + child->second.cost;
-                if (!frame.haveBest || cost < frame.best.cost) {
-                    frame.best =
-                        Decision{cost, candidate.command, candidate.nextPosition, candidate.nextIncTile, false};
-                    frame.haveBest = true;
-                }
-                ++frame.next;
-                continue;
+        decisions_.resize(values.size() * stride_);
+        costs_.resize(17 * stride_, 7);  // the terminal row costs seven bits
+        for (std::size_t column = 0; column < distinct.size(); ++column) {
+            columns_[distinct[column]] = column;
+        }
+        for (std::size_t end = values.size(); end > 0; --end) {
+            const std::size_t position = end - 1;
+            auto* costs = row(position);
+            auto* commands = decisions_.data() + position * stride_;
+            // For equal costs the oracle prefers the first mode, then
+            // the shortest count within that mode. Try modes 4..7 in order.
+            for (std::size_t column = 0; column < stride_; ++column) {
+                costs[column] = 7 + bitsCount + row(end)[column];
+                commands[column] = 0x40;
             }
-            memo_.emplace(key(frame.position, frame.incTile), std::move(frame.best));
-            stack.pop_back();
+            const auto consider = [&](int mode, int count, int bits) {
+                const auto* tail = row(position + count);
+                for (std::size_t column = 0; column < stride_; ++column) {
+                    const int cost = bits + tail[column];
+                    if (cost < costs[column]) {
+                        costs[column] = cost;
+                        commands[column] = static_cast<std::uint8_t>((mode << 4) | (count - 1));
+                    }
+                }
+            };
+            const int ascending = runLength(values, position, 1);
+            const int lengths[] = {runLength(values, position, 0), ascending, runLength(values, position, -1)};
+            for (int mode = 4; mode <= 6; ++mode) {
+                for (int count = 2; count <= lengths[mode - 4]; ++count) {
+                    consider(mode, count, 7 + bitsCount);
+                }
+            }
+            for (int count = 2; count <= 15 && position + count <= values.size(); ++count) {
+                consider(7, count, 7 + count * bitsCount);
+            }
+            // Only a matching column can use mode 0. It wins ties ahead
+            // of every other mode, with the shortest matching count first.
+            const int tile = values[position];
+            const std::size_t column = columns_[tile];
+            for (int count = ascending; count >= 1; --count) {
+                const int cost = 6 + row(position + count)[columns_[(tile + count) & 0xFFFF]];
+                if (cost <= costs[column]) {
+                    costs[column] = cost;
+                    commands[column] = static_cast<std::uint8_t>(count - 1);
+                }
+            }
         }
-        return memo_.find(key(position, incTile))->second;
     }
+
+    std::size_t bestStart() const {
+        return static_cast<std::size_t>(std::min_element(costs_.begin(), costs_.begin() + stride_ - 1) -
+                                        costs_.begin());
+    }
+
+    int command(std::size_t position, int tile) const { return decisions_[position * stride_ + columns_[tile]]; }
 
 private:
-    struct Frame final {
-        std::size_t position = 0;
-        int incTile = 0;
-        std::vector<Candidate> candidates;
-        std::size_t next = 0;
-        Decision best;
-        bool haveBest = false;
-    };
-
-    static std::uint64_t key(std::size_t position, int incTile) {
-        return (static_cast<std::uint64_t>(position) << 17) | static_cast<std::uint64_t>(incTile & 0xFFFF);
-    }
-
-    // A state's candidates in the oracle's order; the end of the map is the
-    // terminator alone, decided at once.
-    Frame open(std::size_t position, int incTile) {
-        Frame frame;
-        frame.position = position;
-        frame.incTile = incTile;
-        if (position == values_.size()) {
-            frame.best.cost = 7;
-            frame.best.command = Command{7, 15};
-            frame.best.terminal = true;
-            frame.haveBest = true;
-            return frame;
-        }
-        if (values_[position] == incTile) {
-            int length = 0;
-            while (length < 16 && position + static_cast<std::size_t>(length) < values_.size() &&
-                   values_[position + static_cast<std::size_t>(length)] == ((incTile + length) & 0xFFFF)) {
-                ++length;
-            }
-            for (int count = 1; count <= length; ++count) {
-                frame.candidates.push_back(Candidate{
-                    6, Command{0, count - 1}, position + static_cast<std::size_t>(count), (incTile + count) & 0xFFFF});
-            }
-        }
-        static constexpr int kModes[3]{4, 5, 6};
-        static constexpr int kSteps[3]{0, 1, -1};
-        for (int index = 0; index < 3; ++index) {
-            const int maximum = runLength(values_, position, kSteps[index]);
-            for (int count = 1; count <= maximum; ++count) {
-                frame.candidates.push_back(Candidate{7 + bitsCount_, Command{kModes[index], count - 1},
-                                                     position + static_cast<std::size_t>(count), incTile});
-            }
-        }
-        const int literalLimit = static_cast<int>(std::min<std::size_t>(15, values_.size() - position));
-        for (int count = 1; count <= literalLimit; ++count) {
-            frame.candidates.push_back(Candidate{7 + count * bitsCount_, Command{7, count - 1},
-                                                 position + static_cast<std::size_t>(count), incTile});
-        }
-        return frame;
-    }
-
-    const std::vector<int>& values_;
-    int bitsCount_ = 0;
-    std::unordered_map<std::uint64_t, Decision> memo_;
+    int* row(std::size_t position) { return costs_.data() + (position % 17) * stride_; }
+    std::size_t stride_;
+    std::vector<std::size_t> columns_;
+    std::vector<std::uint8_t> decisions_;
+    std::vector<int> costs_;
 };
 
 class BitWriter final {
@@ -224,45 +168,26 @@ std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) 
     std::sort(distinct.begin(), distinct.end());
     distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
 
-    // One memo for every starting tile: the best command at a state (a
-    // position and the incrementing tile there) is the same whichever tile
-    // the search started from, so a state solved for one start serves the
-    // others. The choices, and so the output, are unchanged.
-    Solver solver(values, bitsCount);
-    int bestCost = 0;
-    int bestIncTile = distinct.front();
-    bool haveBest = false;
-    for (const int candidate : distinct) {
-        const int cost = solver.solve(0, candidate).cost;
-        if (!haveBest || cost < bestCost) {
-            bestCost = cost;
-            bestIncTile = candidate;
-            haveBest = true;
-        }
-    }
-
+    const Solver solver(values, distinct, bitsCount);
+    const int bestIncTile = distinct[solver.bestStart()];
     BitWriter writer;
-    std::size_t position = 0;
     int incTile = bestIncTile;
-    while (true) {
-        const Decision decision = solver.solve(position, incTile);
-        writer.write((decision.command.mode << 4) | decision.command.repeat, decision.command.mode <= 1 ? 6 : 7);
-        // Modes 4 to 6 write the tile at the position, a literal (mode 7
-        // short of the terminator) the run of tiles from it.
-        const int mode = decision.command.mode;
-        const int operands = decision.terminal        ? 0
-                             : mode >= 4 && mode <= 6 ? 1
-                             : mode == 7              ? decision.command.repeat + 1
-                                                      : 0;
-        for (int index = 0; index < operands; ++index) {
-            writer.write(values[position + static_cast<std::size_t>(index)], bitsCount);
+    for (std::size_t position = 0; position < values.size();) {
+        const int command = solver.command(position, incTile);
+        const int mode = command >> 4;
+        const int count = (command & 15) + 1;
+        writer.write(command, mode == 0 ? 6 : 7);
+        if (mode == 0) {
+            incTile = (incTile + count) & 0xFFFF;
+        } else {
+            const int operands = mode == 7 ? count : 1;
+            for (int index = 0; index < operands; ++index) {
+                writer.write(values[position + index], bitsCount);
+            }
         }
-        if (decision.terminal) {
-            break;
-        }
-        position = decision.nextPosition;
-        incTile = decision.nextIncTile;
+        position += count;
     }
+    writer.write(0x7F, 7);
 
     std::vector<std::uint8_t> out{
         static_cast<std::uint8_t>(bitsCount & 0xFF),          0,

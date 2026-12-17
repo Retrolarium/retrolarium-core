@@ -155,7 +155,13 @@ int main(int argc, char* argv[]) {
 
     // Broken streams are refused: never decoded outside the code table,
     // for ever, or past the plane they could fill.
-    for (const char* broken : {"0001800102ff", "0001ff0000"}) {
+    // Each zero bit gives one eight-nybble run. The final lookup may
+    // read ahead, but losing the only payload byte loses the entire tile.
+    if (retrolarium::core::nemesisDecompress(fromHex("0001857100ff00")) != std::vector<std::uint8_t>(32, 0x55)) {
+        std::cerr << "FAIL: Nemesis single-byte payload\n";
+        ++failures;
+    }
+    for (const char* broken : {"0001800102ff", "0001ff0000", "0001857100ff"}) {
         try {
             (void)retrolarium::core::nemesisDecompress(fromHex(broken));
             std::cerr << "FAIL: the broken stream " << broken << " decoded\n";

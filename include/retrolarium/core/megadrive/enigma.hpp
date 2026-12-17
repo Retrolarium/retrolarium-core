@@ -41,7 +41,8 @@ public:
 // rather than emitting a straightforward one, so its output is byte-comparable
 // with the Python oracle only because both make the same choices in the same
 // order. Attribute flags are folded into the tile word, so the stream carries a
-// zero flag byte and enough tile bits for the largest word.
+// zero flag byte and enough tile bits for the largest word. EnigmaError
+// reports maps over 64 KiB or 2^24 (word count times distinct words).
 [[nodiscard]] std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data);
 
 }  // namespace retrolarium::core

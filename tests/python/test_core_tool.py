@@ -45,6 +45,15 @@ class FindCoreToolTest(unittest.TestCase):
                 else:
                     os.environ[core_tool.ENVIRONMENT_OVERRIDE] = previous
 
+    def test_local_override_uses_an_absolute_command(self) -> None:
+        from contextlib import chdir
+
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            binary = Path(core_tool._executable_name())
+            binary.touch()
+            with mock.patch.dict(os.environ, {core_tool.ENVIRONMENT_OVERRIDE: f"./{binary}"}):
+                self.assertEqual(core_tool.find_core_tool(), binary.absolute())
+
     def test_missing_override_is_reported_clearly(self) -> None:
         previous = os.environ.get(core_tool.ENVIRONMENT_OVERRIDE)
         os.environ[core_tool.ENVIRONMENT_OVERRIDE] = str(Path(tempfile.gettempdir()) / "definitely-not-here")
@@ -156,17 +165,32 @@ class LookupOrderTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_a_build_tree_is_ignored_without_the_development_switch(self) -> None:
-        with mock.patch.object(core_tool.shutil, "which", lambda name: None):
+        with mock.patch.object(core_tool, "which_on_path", lambda name: None):
             with self.assertRaises(CoreToolError) as raised:
                 core_tool.find_core_tool()
             self.assertIn(core_tool.DEVELOPMENT_SWITCH, str(raised.exception))
             os.environ[core_tool.DEVELOPMENT_SWITCH] = "1"
             self.assertEqual(self.build, core_tool.find_core_tool())
 
+    def test_only_the_explicit_path_directory_is_searched(self) -> None:
+        from contextlib import chdir
+
+        with chdir(self.build.parent.parent):
+            local = Path(core_tool._executable_name())
+            local.touch(mode=0o755)
+            os.environ["PATH"] = os.pathsep.join(("", ".", str(Path.cwd())))
+            with self.assertRaises(CoreToolError):
+                core_tool.find_core_tool()
+            installed = self.build.parent / local.name
+            installed.touch(mode=0o755)
+            installed.chmod(0o755)
+            os.environ["PATH"] += os.pathsep + str(self.build.parent)
+            self.assertEqual(installed.resolve(), core_tool.find_core_tool())
+
     def test_path_comes_before_a_build_tree(self) -> None:
         os.environ[core_tool.DEVELOPMENT_SWITCH] = "1"
         on_path = str(self.build.parent.parent / "rlcore-on-path")
-        with mock.patch.object(core_tool.shutil, "which", lambda name: on_path):
+        with mock.patch.object(core_tool, "which_on_path", lambda name: on_path):
             self.assertEqual(Path(on_path), core_tool.find_core_tool())
 
 

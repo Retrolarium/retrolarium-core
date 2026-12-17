@@ -29,13 +29,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 from typing import Sequence
 
 from retrolarium_core import __version__
-from retrolarium_core.host import normalize_host
+from retrolarium_core.host import normalize_host, which_on_path
 
 TOOL_NAME = "rlcore"
 ENVIRONMENT_OVERRIDE = "RETROLARIUM_CORE"
@@ -77,7 +76,7 @@ def find_core_tool() -> Path:
 
     override = os.environ.get(ENVIRONMENT_OVERRIDE)
     if override:
-        candidate = Path(override)
+        candidate = Path(override).absolute()
         if candidate.is_file():
             return candidate
         raise CoreToolError(f"{ENVIRONMENT_OVERRIDE} points at {candidate}, which is not a file")
@@ -86,7 +85,7 @@ def find_core_tool() -> Path:
         if candidate.is_file():
             return candidate
 
-    found = shutil.which(TOOL_NAME)
+    found = which_on_path(_executable_name())
     if found:
         return Path(found)
 

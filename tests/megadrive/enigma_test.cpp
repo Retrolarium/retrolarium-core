@@ -192,8 +192,25 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Exactly the decoder limit round-trips; one word beyond is refused
-    // before allocating the encoder's search graph.
+    // Word and search limits are independent. A full plane with one
+    // repeated tile fits, as does a 64 by 64 map of distinct words.
+    std::vector<std::uint8_t> distinct;
+    for (int tile = 0; tile < 32768; ++tile) {
+        distinct.push_back(static_cast<std::uint8_t>(tile >> 8));
+        distinct.push_back(static_cast<std::uint8_t>(tile));
+        if (tile == 4095 &&
+            retrolarium::core::enigmaDecompress(retrolarium::core::enigmaCompress(distinct)) != distinct) {
+            std::cerr << "FAIL: a 64 by 64 map at the search budget does not round-trip\n";
+            ++failures;
+        }
+    }
+    try {
+        (void)retrolarium::core::enigmaCompress(distinct);
+        std::cerr << "FAIL: Enigma accepted a map beyond its search budget\n";
+        ++failures;
+    } catch (const retrolarium::core::EnigmaError&) {
+    }
+
     const std::vector<std::uint8_t> maximum(0x10000, 0);
     if (retrolarium::core::enigmaDecompress(retrolarium::core::enigmaCompress(maximum)) != maximum) {
         std::cerr << "FAIL: the maximum supported Enigma map does not round-trip\n";

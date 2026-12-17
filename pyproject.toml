@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 # The Python face of Retrolarium Core: container parsers, the disassembly
@@ -12,10 +12,8 @@ version = "0.6.0"
 description = "ROM containers, the disassembly manifest contract and the rlcore bridge for Retrolarium"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "GPL-3.0-or-later" }
-classifiers = [
-  "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
-]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = []
 
 [tool.setuptools.packages.find]

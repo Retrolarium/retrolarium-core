@@ -17,6 +17,7 @@ struct CodeEntry final {
 class BitReader final {
 public:
     BitReader(const std::vector<std::uint8_t>& data, std::size_t position) : data_(data), position_(position) {
+        remainingBits_ = static_cast<std::uint64_t>(data.size() - position) * 8;
         buffer_ = static_cast<std::uint32_t>(at(position_)) << 8;
         buffer_ |= at(position_ + 1);
         position_ += 2;
@@ -31,7 +32,15 @@ public:
         return static_cast<int>((buffer_ >> shift) & ((1u << count) - 1u));
     }
 
-    void consume(int count) { available_ -= count; }
+    void consume(int count) {
+        // Lookahead may extend beyond the final byte, but the code itself
+        // must consist entirely of bits that came from the input.
+        if (static_cast<std::uint64_t>(count) > remainingBits_) {
+            throw NemesisError("Nemesis stream ended before its tiles");
+        }
+        remainingBits_ -= count;
+        available_ -= count;
+    }
 
 private:
     [[nodiscard]] std::uint8_t at(std::size_t index) const {
@@ -39,23 +48,12 @@ private:
     }
 
     void refill() {
-        // Past the end the oracle shifts in zeroes, so a stream that stops a
-        // little short decodes the same way on both sides; one that runs on
-        // well past its end is broken and never ends.
-        const std::uint32_t next = position_ < data_.size() ? data_[position_] : 0u;
-        if (position_ < data_.size()) {
-            ++position_;
-        } else if (++pastEnd_ > kPastEndBytes) {
-            throw NemesisError("Nemesis stream ended before its tiles");
-        }
+        const std::uint32_t next = at(position_++);
         buffer_ = ((buffer_ << 8) | next) & 0xFFFFFFu;
         available_ += 8;
     }
 
-    // Zero bytes read past the end before the stream counts as truncated.
-    static constexpr int kPastEndBytes = 4;
-    int pastEnd_ = 0;
-
+    std::uint64_t remainingBits_ = 0;
     const std::vector<std::uint8_t>& data_;
     std::size_t position_ = 0;
     std::uint32_t buffer_ = 0;

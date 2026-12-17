@@ -111,7 +111,11 @@ is not implemented yet.
 The Enigma encoder optimises: it searches for the cheapest sequence of commands.
 It matches the corpus because the order in which candidates are tried and the
 rule "on a tie the first wins" are fixed. They must not change: the stream would
-stay valid but would no longer match.
+stay valid but would no longer match. The encoder keeps a rolling window of
+costs and one byte per decision. Its search budget allows up to 16,777,216
+combinations of word position and distinct word, including a 64 by 64 map where
+every word differs. Larger searches fail before allocating the table. The
+separate 64 KiB decoded size limit still applies.
 
 There are no game codecs here, and there will be none: `smb.*`, `pacman.*` and
 `castle-excellent.*` live in the kit. Kosinski and Saxman wait for real Sonic
@@ -143,12 +147,14 @@ The kit imports the Python layer directly. It does not link the C++ core; it
 runs `rlcore` as a program (as it runs `ca65`) through `retrolarium_core.tool`,
 which looks for the binary in this order: `RETROLARIUM_CORE` (the Studio names
 the `rlcore` it ships there), a payload inside the wheel
-(`retrolarium_core/_core`), then `PATH`. The build tree of a checkout
-(`build/rlcore`) is used only with `RETROLARIUM_CORE_DEV=1`. Before its first
-command the bridge checks that `rlcore version` reports the package's own
-version, and refuses another: `pyproject.toml`, `retrolarium_core.__version__`
-and `project(VERSION)` in `CMakeLists.txt`, from which CMake generates the
-version `rlcore` prints, carry one number (`tests/python/test_version.py`).
+(`retrolarium_core/_core`), then directories on `PATH` excluding the current
+directory. Use `RETROLARIUM_CORE=./rlcore` to select a local build explicitly.
+The build tree of a checkout (`build/rlcore`) is used only with
+`RETROLARIUM_CORE_DEV=1`. Before its first command the bridge checks that
+`rlcore version` reports the package's own version, and refuses another:
+`pyproject.toml`, `retrolarium_core.__version__` and `project(VERSION)` in
+`CMakeLists.txt`, from which CMake generates the version `rlcore` prints, carry
+one number (`tests/python/test_version.py`).
 
 ```sh
 rlcore nemesis decompress art.nem art.bin
