@@ -291,18 +291,53 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
     return _changed_by_compare(repo, files, lambda name, text: formatted[name], check)
 
 
+def _format_batches(
+    repo: Path, files: list[str], check: bool, probe: list[str], write: list[str], *, allowed=(0,), passes: int = 1
+) -> tuple[list[str], list[str]]:
+    """Split rejected batches so a syntax error cannot hide other files."""
+    changed: list[str] = []
+    errors: list[str] = []
+
+    def visit(batch: list[str]) -> None:
+        result = _call([*probe, *_operands(batch)], repo)
+        if result.returncode not in allowed:
+            if len(batch) > 1:
+                mid = len(batch) // 2
+                visit(batch[:mid])
+                visit(batch[mid:])
+            else:
+                errors.append(f"{batch[0]}: {result.stderr.strip() or 'formatter failed'}")
+            return
+        stale = _listed(result.stdout)
+        if check:
+            changed.extend(stale)
+            return
+        for _ in range(passes):
+            if not stale:
+                return
+            result = _call([*write, *_operands(stale)], repo)
+            if result.returncode:
+                errors.append(result.stderr.strip() or f"failed to format {stale[0]}")
+                return
+            result = _call([*probe, *_operands(stale)], repo)
+            if result.returncode not in allowed:
+                errors.append(result.stderr.strip() or f"failed to verify {stale[0]}")
+                return
+            remaining = _listed(result.stdout)
+            changed.extend(name for name in stale if name not in remaining)
+            stale = remaining
+        if stale:
+            errors.append(f"formatter did not converge: {', '.join(stale)}")
+
+    for batch in _batches(files):
+        visit(batch)
+    return changed, errors
+
+
 def _json(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
     options = [] if own else ["--config", str(DEFAULTS / "prettier.json")]
-    prettier = shutil.which("prettier")
-    changed = []
-    for batch in _batches(files):
-        result = _call([prettier, "--list-different", "--no-editorconfig", *options, *_operands(batch)], repo)
-        changed.extend(_listed(result.stdout))
-        if result.returncode not in (0, 1):
-            return changed, [result.stderr.strip()]
-        if not check and result.returncode == 1:
-            _call([prettier, "--write", "--no-editorconfig", *options, *_operands(batch)], repo)
-    return changed, []
+    command = [shutil.which("prettier"), "--no-editorconfig", *options]
+    return _format_batches(repo, files, check, [*command, "--list-different"], [*command, "--write"], allowed=(0, 1))
 
 
 def _toml(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
@@ -328,30 +363,13 @@ def java_format_jar() -> Path | None:
 
 
 def _java(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
-    jar = java_format_jar()
-    changed = []
-    for batch in _batches(files):
-        result = _call(["java", "-jar", str(jar), "--aosp", "--dry-run", *_operands(batch)], repo)
-        if result.returncode:
-            return changed, [result.stderr.strip()]
-        stale = _listed(result.stdout)
-        changed.extend(stale)
-        # A second pass can still move a reflowed string, so fix until stable.
-        for _ in range(3):
-            if not stale or check:
-                break
-            _call(["java", "-jar", str(jar), "--aosp", "--replace", *_operands(stale)], repo)
-            again = _call(["java", "-jar", str(jar), "--aosp", "--dry-run", *_operands(stale)], repo)
-            stale = _listed(again.stdout)
-    return changed, []
+    command = ["java", "-jar", str(java_format_jar()), "--aosp"]
+    return _format_batches(repo, files, check, [*command, "--dry-run"], [*command, "--replace"], passes=3)
 
 
 def _shell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
-    result = _call(["shfmt", "-i", "4", "-l", *_operands(files)], repo)
-    changed = _listed(result.stdout)
-    if changed and not check:
-        _call(["shfmt", "-i", "4", "-w", *_operands(changed)], repo)
-    return changed, []
+    command = ["shfmt", "-i", "4"]
+    return _format_batches(repo, files, check, [*command, "-l"], [*command, "-w"])
 
 
 def _powershell_missing() -> str | None:
@@ -482,7 +500,7 @@ def run(repo: Path, check: bool = False, out=sys.stderr, *, exclude: tuple[str, 
         if result.changed:
             verb = "would change" if check else "formatted"
             print(
-                f"[{'FAIL' if check else 'OK'}] {result.language}: {verb} {len(result.changed)} of "
+                f"[{'FAIL' if check else 'PARTIAL' if result.error else 'OK'}] {result.language}: {verb} {len(result.changed)} of "
                 f"{result.files} file(s)",
                 file=out,
             )

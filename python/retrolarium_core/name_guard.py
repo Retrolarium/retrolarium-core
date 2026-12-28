@@ -290,6 +290,8 @@ def update(games: Path, output: Path = GUARD_FILE) -> int:
         document = json.loads(names.read_text(encoding="utf-8"))
         phrases.update(" ".join(words(item)) for item in document.get("guard", []))
     phrases.discard("")
+    if not phrases:
+        raise ValueError(f"no guarded names found under {games}; keeping the current list")
     max_words = max((len(phrase.split()) for phrase in phrases), default=1)
     lines = [
         "# SHA-256 of the names the game repositories guard (config/names.json),",
@@ -311,7 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     refresh.add_argument("games", type=Path)
     args = parser.parse_args(argv)
     if args.command == "update":
-        print(f"{update(args.games)} guarded names")
+        try:
+            print(f"{update(args.games)} guarded names")
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
         return 0
     root = args.root.resolve()
     findings = check_names(root) if args.command == "check" else check_tables(root)

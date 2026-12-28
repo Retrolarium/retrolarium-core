@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Keep the existing name list on empty updates. Read Git refs in UTF-8, ignore
+  verbose patches in commit messages and report formatter failures without
+  skipping good files in a rejected batch.
+
 ## 0.6.0 — 2026-12-09
 
 - Refuse Enigma maps beyond the decoder's 64 KiB limit and validate redundant

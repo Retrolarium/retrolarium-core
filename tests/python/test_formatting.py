@@ -62,6 +62,22 @@ class FilesForTests(unittest.TestCase):
 
 
 class FormatterFailureTests(unittest.TestCase):
+    def test_bad_input_does_not_hide_the_other_file(self) -> None:
+        written = []
+
+        def call(command, repo):
+            if "./bad" in command:
+                return subprocess.CompletedProcess(command, 2, "", "syntax error")
+            if "-w" in command:
+                written.append(command[-1])
+            return subprocess.CompletedProcess(command, 0, "" if written else "./good", "")
+
+        with mock.patch.object(formatting, "_call", call):
+            changed, errors = formatting._shell(Path("."), ["bad", "good"], False, True)
+        self.assertEqual(changed, ["good"])
+        self.assertEqual(written, ["./good"])
+        self.assertEqual(errors, ["bad: syntax error"])
+
     def test_a_refused_or_undecodable_file_is_an_error_of_its_own(self) -> None:
         repo = _repository(
             {

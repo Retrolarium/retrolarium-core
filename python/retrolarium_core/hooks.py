@@ -174,7 +174,12 @@ def run(hook: str, args: list[str], repo: Path) -> int:
     if hook == "commit-msg":
         return _stop_words("message", args[0], str(repo))
     if hook == "pre-push":
-        return _stop_words("push", args[0], str(repo), stdin=sys.stdin.read())
+        return _stop_words(
+            "push",
+            args[0],
+            str(repo),
+            stdin=sys.stdin.buffer.read().decode("utf-8") if hasattr(sys.stdin, "buffer") else sys.stdin.read(),
+        )
     raise SystemExit(f"unknown hook {hook}")
 
 

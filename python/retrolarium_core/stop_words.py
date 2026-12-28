@@ -288,6 +288,8 @@ def check_message(repo: Path, message: Path, words: StopWords) -> list[str]:
     """Problems in a commit message (comment lines aside) and in the author
     and committer identities the commit will carry."""
     text = message.read_text(encoding="utf-8", errors="replace")
+    # The patch appended by git commit --verbose is outside the message.
+    text = re.split(r"(?m)^# -+ >8 -+\s*$", text, maxsplit=1)[0]
     problems = []
     found = words.find("\n".join(line for line in text.splitlines() if not line.startswith("#")))
     if found:
@@ -344,6 +346,13 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
 def check_history(repo: Path, words: StopWords, every_ref: bool = False) -> tuple[list[str], int, int]:
     """Problems in everything reachable from the branches and tags."""
     return check_objects(repo, ["--all"] if every_ref else ["--branches", "--tags"], words)
+
+
+def read_push_input() -> str:
+    """Git passes ref names as UTF-8 bytes even on a legacy Windows console."""
+    if hasattr(sys.stdin, "buffer"):
+        return sys.stdin.buffer.read().decode("utf-8", errors="surrogateescape")
+    return sys.stdin.read()
 
 
 def check_push(repo: Path, remote: str, updates: str, words: StopWords) -> tuple[list[str], int, int]:
@@ -411,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
             problems, commits, blobs = check_history(root, words, args.all)
             what = f"the history of {root.name} ({commits} commits, {blobs} blobs)"
         else:
-            problems, commits, blobs = check_push(root, args.remote, sys.stdin.read(), words)
+            problems, commits, blobs = check_push(root, args.remote, read_push_input(), words)
             what = f"the push to {args.remote} ({commits} commits, {blobs} blobs)"
     except GitObjectError as error:
         print(f"STOP-WORD CHECK FAILED: {error}", file=sys.stderr)
