@@ -54,6 +54,12 @@ std::string toHex(const std::vector<std::uint8_t>& data) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    const auto repeat = fromHex("004200420042004200420042004200420042004200420042");
+    const auto compact = retrolarium::core::enigmaCompressCompact(repeat);
+    if (compact != fromHex("0700004200426ff8") || retrolarium::core::enigmaDecompress(compact) != repeat) {
+        std::cerr << "static repeat did not round-trip in eight bytes\n";
+        return 1;
+    }
     if (argc != 2) {
         std::cerr << "usage: retrolarium-core-enigma-golden-tests <corpus.txt>\n";
         return 2;

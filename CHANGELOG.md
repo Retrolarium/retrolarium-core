@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Read Japanese cartridge titles, correct invalid work RAM ranges, and use the
+  required fields in the packaged project schemas. Support multi-config test
+  builds and optional compact Enigma compression.
+
 - Keep the existing name list on empty updates. Read Git refs in UTF-8, ignore
   verbose patches in commit messages and report formatter failures without
   skipping good files in a rejected batch.

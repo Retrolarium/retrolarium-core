@@ -108,14 +108,15 @@ standard EniDec, are ignored. A stream with a zero flag mask, which is what the
 encoder writes, decodes the same under both. A standard EniDec for other games
 is not implemented yet.
 
-The Enigma encoder optimises: it searches for the cheapest sequence of commands.
-It matches the corpus because the order in which candidates are tried and the
-rule "on a tie the first wins" are fixed. They must not change: the stream would
-stay valid but would no longer match. The encoder keeps a rolling window of
-costs and one byte per decision. Its search budget allows up to 16,777,216
-combinations of word position and distinct word, including a 64 by 64 map where
-every word differs. Larger searches fail before allocating the table. The
-separate 64 KiB decoded size limit still applies.
+The default Enigma encoder reproduces the historical corpus. It excludes static
+repeats and keeps the original ordering of equal-cost commands. Use
+`rlcore enigma compress-compact <plain.bin> <out.eni>` to include six-bit static
+repeats when searching for the lowest bit cost for the chosen word width and
+most frequent static tile. The resulting bytes can differ. The encoder keeps a
+rolling window of costs and one byte per decision. Its search budget allows up
+to 16,777,216 combinations of word position and distinct word, including a 64 by
+64 map where every word differs. Larger searches fail before allocating the
+table. The separate 64 KiB decoded size limit still applies.
 
 There are no game codecs here, and there will be none: `smb.*`, `pacman.*` and
 `castle-excellent.*` live in the kit. Kosinski and Saxman wait for real Sonic

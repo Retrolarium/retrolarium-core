@@ -28,6 +28,15 @@ def cartridge(payload: bytes, padding: bytes = b"", start: int = 0) -> bytes:
 
 
 class MegaDriveChecksumTests(unittest.TestCase):
+    def test_title_and_ram_defaults(self):
+        data = bytearray(cartridge(bytes(4)))
+        data[0x120:0x124] = "日本".encode("shift_jis")
+        data[0x1A8:0x1B0] = bytes(8)
+        image = parse_megadrive(bytes(data))
+        self.assertEqual(image.header.domestic_title, "日本")
+        self.assertEqual((image.header.ram_start, image.header.ram_end), (0xFF0000, 0xFFFFFF))
+        self.assertTrue(any("RAM range" in message for message in image.warnings))
+
     def test_stamping_and_parsing_ignore_padding_after_the_declared_rom(self):
         image = cartridge(bytes.fromhex("00010002"), bytes.fromhex("00030004"))
         parsed = parse_megadrive(stamp_cartridge_checksum(image))

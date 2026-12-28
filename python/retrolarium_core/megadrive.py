@@ -153,6 +153,10 @@ def _u32(data: bytes, offset: int) -> int:
     return int.from_bytes(data[offset : offset + 4], "big")
 
 
+def _title(raw: bytes) -> str:
+    return raw.rstrip(b" \0").decode("shift_jis", errors="backslashreplace")
+
+
 def _text(data: bytes, start: int, end: int) -> str:
     return data[start:end].decode("ascii", errors="replace").rstrip(" \0")
 
@@ -205,8 +209,8 @@ def _parse_header(data: bytes) -> CartridgeHeader:
     return CartridgeHeader(
         system=_text(data, 0x100, 0x110),
         copyright=_text(data, 0x110, 0x120),
-        domestic_title=_text(data, 0x120, 0x150),
-        overseas_title=_text(data, 0x150, 0x180),
+        domestic_title=_title(data[0x120:0x150]),
+        overseas_title=_title(data[0x150:0x180]),
         product_code=_text(data, 0x180, 0x18E),
         checksum=_u16(data, 0x18E),
         io_support=_text(data, 0x190, 0x1A0),
@@ -231,6 +235,11 @@ def parse_megadrive(data: bytes, source: Path | None = None) -> MegaDriveImage:
     # text): warnings, with the addressing falling back to what the hardware
     # does, not reasons to refuse the cartridge.
     warnings: list[str] = []
+    for offset in (0x120, 0x150):
+        try:
+            data[offset : offset + 48].decode("shift_jis")
+        except UnicodeDecodeError:
+            warnings.append(f"title at 0x{offset:X} contains invalid Shift-JIS bytes, shown as escapes")
     rom_start = _usable_rom_start(header.rom_start, header.rom_end)
     if rom_start != header.rom_start:
         warnings.append(
@@ -240,9 +249,9 @@ def parse_megadrive(data: bytes, source: Path | None = None) -> MegaDriveImage:
         header = replace(header, rom_start=rom_start)
     if header.rom_end > 0xFFFFFF:
         warnings.append(f"declared ROM end 0x{header.rom_end:08X} exceeds the 68000 24-bit address space")
-    if header.ram_start > header.ram_end or header.ram_end > 0xFFFFFF:
+    if not 0xE00000 <= header.ram_start <= header.ram_end <= 0xFFFFFF:
         warnings.append(
-            f"declared RAM range 0x{header.ram_start:08X}-0x{header.ram_end:08X} is not a 68000 range; "
+            f"declared RAM range 0x{header.ram_start:08X}-0x{header.ram_end:08X} is outside the work RAM window; "
             f"using work RAM 0x{WORK_RAM[0]:06X}-0x{WORK_RAM[1]:06X}"
         )
         header = replace(header, ram_start=WORK_RAM[0], ram_end=WORK_RAM[1])

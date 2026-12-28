@@ -66,6 +66,11 @@ def cartridge(
 
 
 class SnesTests(unittest.TestCase):
+    def test_japanese_title(self):
+        data = bytearray(cartridge("lorom"))
+        data[LOROM_HEADER_OFFSET : LOROM_HEADER_OFFSET + 21] = "ﾃｽﾄ".encode("shift_jis").ljust(21)
+        self.assertEqual(parse_snes(bytes(data)).header.title, "ﾃｽﾄ")
+
     def test_image_schema_is_versioned_and_matches_manifest_keys(self) -> None:
         schema_path = (
             Path(__file__).resolve().parents[2]

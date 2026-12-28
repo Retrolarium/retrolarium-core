@@ -34,7 +34,7 @@ int runLength(const std::vector<int>& values, std::size_t position, int step) {
 // all such values share one additional column with no increment commands.
 class Solver final {
 public:
-    Solver(const std::vector<int>& values, const std::vector<int>& distinct, int bitsCount)
+    Solver(const std::vector<int>& values, const std::vector<int>& distinct, int bitsCount, int staticTile)
         : stride_(distinct.size() + 1), columns_(65536, distinct.size()) {
         constexpr std::size_t kMaxStates = 1u << 24;
         if (values.size() * distinct.size() > kMaxStates) {
@@ -67,6 +67,11 @@ public:
             };
             const int ascending = runLength(values, position, 1);
             const int lengths[] = {runLength(values, position, 0), ascending, runLength(values, position, -1)};
+            if (values[position] == staticTile) {
+                for (int count = 1; count <= lengths[0]; ++count) {
+                    consider(1, count, 6);
+                }
+            }
             for (int mode = 4; mode <= 6; ++mode) {
                 for (int count = 2; count <= lengths[mode - 4]; ++count) {
                     consider(mode, count, 7 + bitsCount);
@@ -130,7 +135,7 @@ private:
 
 }  // namespace
 
-std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) {
+static std::vector<std::uint8_t> encode(const std::vector<std::uint8_t>& data, bool compact) {
     if (data.size() > 0x10000) {
         throw EnigmaError("Enigma input tilemap exceeds the 64 KB decoder limit");
     }
@@ -168,7 +173,7 @@ std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) 
     std::sort(distinct.begin(), distinct.end());
     distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
 
-    const Solver solver(values, distinct, bitsCount);
+    const Solver solver(values, distinct, bitsCount, compact ? staticTile : -1);
     const int bestIncTile = distinct[solver.bestStart()];
     BitWriter writer;
     int incTile = bestIncTile;
@@ -176,10 +181,10 @@ std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) 
         const int command = solver.command(position, incTile);
         const int mode = command >> 4;
         const int count = (command & 15) + 1;
-        writer.write(command, mode == 0 ? 6 : 7);
+        writer.write(command, mode <= 1 ? 6 : 7);
         if (mode == 0) {
             incTile = (incTile + count) & 0xFFFF;
-        } else {
+        } else if (mode != 1) {
             const int operands = mode == 7 ? count : 1;
             for (int index = 0; index < operands; ++index) {
                 writer.write(values[position + index], bitsCount);
@@ -198,5 +203,9 @@ std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) 
     out.insert(out.end(), payload.begin(), payload.end());
     return out;
 }
+
+std::vector<std::uint8_t> enigmaCompress(const std::vector<std::uint8_t>& data) { return encode(data, false); }
+
+std::vector<std::uint8_t> enigmaCompressCompact(const std::vector<std::uint8_t>& data) { return encode(data, true); }
 
 }  // namespace retrolarium::core

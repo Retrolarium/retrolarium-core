@@ -55,7 +55,7 @@ void printUsage(std::ostream& out) {
            "  nemesis compress <plain.bin> <reference.nem> <out.nem>\n"
            "      re-encode using the reference's own code table\n"
            "  enigma decompress <in.eni> <out.bin> [base-tile]\n"
-           "  enigma compress <plain.bin> <out.eni>\n"
+           "  enigma compress|compress-compact <plain.bin> <out.eni>\n"
            "  version\n"
            "\n"
            "exit status: 1 the data was refused, 2 a usage error, 3 a file could not be read or written\n";
@@ -328,15 +328,17 @@ int enigmaCommand(const std::vector<std::string>& arguments) {
         reportWritten(arguments[3], out.size());
         return 0;
     }
-    if (arguments.size() == 4 && arguments[1] == "compress") {
-        const auto out = retrolarium::core::enigmaCompress(readFile(arguments[2]));
+    if (arguments.size() == 4 && (arguments[1] == "compress" || arguments[1] == "compress-compact")) {
+        const auto input = readFile(arguments[2]);
+        const auto out = arguments[1] == "compress" ? retrolarium::core::enigmaCompress(input)
+                                                    : retrolarium::core::enigmaCompressCompact(input);
         writeFile(arguments[3], out);
         reportWritten(arguments[3], out.size());
         return 0;
     }
     throw UsageError(
         "enigma takes 'decompress <in> <out> [base-tile]' or "
-        "'compress <plain> <out>'");
+        "'compress|compress-compact <plain> <out>'");
 }
 
 // The arguments as UTF-8: on Windows argv is in the system's code page, which

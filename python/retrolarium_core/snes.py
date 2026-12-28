@@ -223,7 +223,7 @@ def _u16le(data: bytes, offset: int) -> int:
 
 
 def _text(data: bytes, start: int, end: int) -> str:
-    return data[start:end].decode("ascii", errors="replace").rstrip(" \0")
+    return data[start:end].rstrip(b" \0").decode("shift_jis", errors="backslashreplace")
 
 
 def _mirror_sum(data: bytes, mask: int) -> int:
@@ -269,7 +269,7 @@ def _header_score(data: bytes, offset: int) -> int:
     reset = _u16le(header, 0x3C)
     score += 8 if reset >= 0x8000 else -12
     title = header[:21]
-    score += 4 if all(value == 0 or 0x20 <= value <= 0x7E for value in title) else -4
+    score += 4 if all(value == 0 or 0x20 <= value <= 0x7E or 0xA1 <= value <= 0xDF for value in title) else -4
     rom_size_code = header[0x17]
     score += 2 if 5 <= rom_size_code <= 12 else -2
     return score
@@ -497,6 +497,10 @@ def parse_snes(container_data: bytes, source: Path | None = None) -> SnesImage:
     else:
         checksum_status = "mismatch"
     warnings: list[str] = []
+    try:
+        data[header_offset : header_offset + 21].decode("shift_jis")
+    except UnicodeDecodeError:
+        warnings.append("title contains invalid Shift-JIS bytes, shown as escapes")
     if header.declared_rom_size != len(data):
         warnings.append(f"declared ROM size {header.declared_rom_size} differs from file-backed size {len(data)}")
     if checksum_status != "valid":

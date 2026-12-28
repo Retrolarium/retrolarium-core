@@ -147,6 +147,10 @@ def _native(root: Path, kind: str, args: argparse.Namespace, environment: dict[s
     if args.bin is not None:
         binary = args.bin.resolve()
         manifest = binary / "tests.json"
+        if not manifest.is_file() and (binary.parent / "tests.json").is_file():
+            manifest = binary.parent / "tests.json"
+        elif manifest.is_file() and (binary / args.config).is_dir():
+            binary = binary / args.config
     else:
         build = (args.build_dir or root / "build/tests").resolve()
         configure = ["cmake", "-S", str(root), "-B", str(build), f"-DCMAKE_BUILD_TYPE={args.config}"]

@@ -93,7 +93,28 @@ def _validate_hashed_file(root: Path, record: dict[str, Any], name: str) -> Path
     return path
 
 
+def _required_fields(manifest: dict, platform: str) -> None:
+    """Use the packaged v1 schema for mandatory sections and fields."""
+    from importlib.resources import files
+
+    path = files(__package__).joinpath("schemas").joinpath(f"{platform}-disassembly-v1.schema.json")
+    schema = json.loads(path.read_text(encoding="utf-8"))
+
+    def visit(value: object, rule: dict, name: str) -> None:
+        if ("const" in rule and value != rule["const"]) or ("enum" in rule and value not in rule["enum"]):
+            raise ContractError(f"unsupported {name}: {value!r}")
+        if "required" in rule:
+            obj = _mapping(value, name)
+            for key in rule["required"]:
+                if key not in obj:
+                    raise ContractError(f"{name}.{key} is required")
+                visit(obj[key], rule.get("properties", {}).get(key, {}), f"{name}.{key}")
+
+    visit(manifest, schema, "manifest")
+
+
 def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True) -> None:
+    _required_fields(manifest, "nes")
     if manifest.get("schema") != "retrolarium.nes.disassembly":
         raise ContractError("unsupported disassembly manifest schema")
     if manifest.get("schema_version") != 1:
@@ -180,8 +201,8 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
 
     assets = _mapping(manifest.get("assets"), "assets")
     items = assets.get("items")
-    if not isinstance(items, list) or not items:
-        raise ContractError("assets.items must be a non-empty list")
+    if not isinstance(items, list):
+        raise ContractError("assets.items must be a list")
     identifiers: set[str] = set()
     for index, value in enumerate(items):
         item = _mapping(value, f"assets.items[{index}]")
@@ -237,7 +258,7 @@ def _require_sha256(value: object, name: str) -> str:
 def _read_json_artifact(path: Path, name: str) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ContractError(f"cannot read {name}: {exc}") from exc
     return _mapping(value, name)
 
@@ -313,6 +334,7 @@ def validate_megadrive_disassembly_manifest(
     manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True
 ) -> None:
     """Validate the public v1 dual-CPU Mega Drive project contract."""
+    _required_fields(manifest, "megadrive")
     if manifest.get("schema") != "retrolarium.megadrive.disassembly":
         raise ContractError("unsupported Mega Drive disassembly manifest schema")
     if manifest.get("schema_version") != 1:
@@ -554,6 +576,7 @@ def validate_megadrive_disassembly_manifest(
 
 def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True) -> None:
     """Validate the public v1 multi-program plain LoROM/HiROM contract."""
+    _required_fields(manifest, "snes")
     if manifest.get("schema") != "retrolarium.snes.disassembly":
         raise ContractError("unsupported SNES disassembly manifest schema")
     if manifest.get("schema_version") != 1 or manifest.get("task") != "snes.disassemble":
@@ -835,7 +858,7 @@ def validate_disassembly_manifest(manifest: dict[str, Any], root: Path, *, verif
 def load_disassembly_manifest(path: Path, *, verify_rebuilt: bool = True) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ContractError(f"cannot read disassembly manifest: {exc}") from exc
     manifest = _mapping(value, "manifest")
     validate_disassembly_manifest(manifest, path.resolve().parent, verify_rebuilt=verify_rebuilt)

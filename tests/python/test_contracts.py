@@ -116,6 +116,10 @@ def megadrive_project(root: Path) -> dict:
             "size": len(rom),
             "byte_order": "big",
             "cpu": "m68000",
+            "header": {},
+            "regions": [],
+            "vectors": [],
+            "address_ranges": [],
         },
         "analysis": {**analysis, "program_count": 2},
         "pointers": pointers,
@@ -127,6 +131,8 @@ def megadrive_project(root: Path) -> dict:
             "items": [{"id": "byte", **asset, "rom_file_offset": 0x10, "size": 1}],
         },
         "source": {
+            "directory": "generated",
+            "instruction_encoding": "exact",
             "dialect": "asl-exact-first",
             "units": ["generated/src/main.asm"],
             "coverage": {
@@ -197,8 +203,18 @@ class ContractTests(unittest.TestCase):
                 "schema": "retrolarium.nes.disassembly",
                 "schema_version": 1,
                 "task": "nes.disassemble",
-                "input": {"sha256": "0" * 64, "size": 1},
+                "mode": "blind",
+                "input": {
+                    "format": "ines",
+                    "mapper": 0,
+                    "mapper_profile": "nrom",
+                    "regions": [],
+                    "projections": [],
+                    "sha256": "0" * 64,
+                    "size": 1,
+                },
                 "backend": {
+                    "id": "ghidra",
                     "analysis_root": "analysis",
                     "banks": [
                         {
@@ -221,7 +237,13 @@ class ContractTests(unittest.TestCase):
                     "path": "analysis/pointers.json",
                     "sha256": digest(records["analysis/pointers.json"]),
                 },
-                "source": {"units": ["generated/src/prg.asm"]},
+                "source": {
+                    "dialect": "ca65",
+                    "directory": "generated",
+                    "coverage": "complete",
+                    "whole_rom_fallback": False,
+                    "units": ["generated/src/prg.asm"],
+                },
                 "operations": {
                     "build": {
                         "id": "retrolarium.project.build",
@@ -245,6 +267,8 @@ class ContractTests(unittest.TestCase):
                     },
                 },
                 "assets": {
+                    "schema": "retrolarium.assets",
+                    "schema_version": 1,
                     "items": [
                         {
                             "id": "nes.chr.bank00",
@@ -253,12 +277,15 @@ class ContractTests(unittest.TestCase):
                             "size": 9,
                             "sha256": digest(b"bank-data"),
                         }
-                    ]
+                    ],
                 },
                 "verification": {"status": "not-run"},
             }
 
             validate_disassembly_manifest(manifest, root)
+            validate_disassembly_manifest({**manifest, "assets": {**manifest["assets"], "items": []}}, root)
+            with self.assertRaisesRegex(ContractError, "mode"):
+                validate_disassembly_manifest({k: v for k, v in manifest.items() if k != "mode"}, root)
             asset.write_bytes(b"prefix" + b"changed!!" + b"suffix")
             with self.assertRaisesRegex(ContractError, "slice does not match"):
                 validate_disassembly_manifest(manifest, root)
@@ -342,6 +369,10 @@ def snes_project(root: Path) -> dict:
             "cpu": "w65c816",
             "byte_order": "little",
             "mapping": "lorom",
+            "header": {},
+            "regions": [],
+            "vectors": [],
+            "bus_windows": [],
         },
         "analysis": {**analysis, "program_count": 1},
         "pointers": pointers,
@@ -350,6 +381,8 @@ def snes_project(root: Path) -> dict:
         "assets": {"schema": "retrolarium.assets", "schema_version": 1, "items": []},
         "source": {
             "dialect": "ca65",
+            "directory": "generated",
+            "header_unit": "generated/src/header.asm",
             "whole_rom_fallback": False,
             "units": ["generated/src/main.s"],
             "emission": emission,

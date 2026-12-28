@@ -70,6 +70,20 @@ class PortableRunnerTests(unittest.TestCase):
         path.write_text(script, encoding="utf-8")
         return {"name": name, "program": sys.executable, "arguments": [f"repo:{path.name}"], **options}
 
+    def test_multi_config_build_uses_parent_manifest(self):
+        from argparse import Namespace
+
+        build = self.root / "build"
+        binary = build / "Release"
+        binary.mkdir(parents=True)
+        manifest = build / "tests.json"
+        manifest.write_text("[]", encoding="utf-8")
+        for supplied in (binary, build):
+            args = Namespace(bin=supplied, config="Release", timeout=10, game_sources=None)
+            with patch.object(testing, "native_tests", return_value=0) as run:
+                testing._native(self.root, "studio", args, self.environment)
+            self.assertEqual(run.call_args.args[1:3], (binary, manifest))
+
     def test_native_exit_codes_fixture_paths_and_skips_have_separate_results(self) -> None:
         success = self.case(
             "success", "import pathlib,sys\nassert pathlib.Path(sys.argv[1]).read_text() == 'fixture'\n"
