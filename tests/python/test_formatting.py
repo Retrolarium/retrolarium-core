@@ -62,6 +62,22 @@ class FilesForTests(unittest.TestCase):
 
 
 class FormatterFailureTests(unittest.TestCase):
+    def test_prettier_requires_a_list_for_exit_one(self) -> None:
+        failed = subprocess.CompletedProcess([], 1, "", "Node failed")
+        with mock.patch.object(formatting, "_call", return_value=failed):
+            self.assertEqual(([], ["a.json: Node failed"]), formatting._json(Path("."), ["a.json"], False, True))
+
+    def test_incomplete_powershell_batch_does_not_replace_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "a.ps1"
+            path.write_bytes(b"Write-Output 1")
+            with mock.patch.object(formatting, "_call", return_value=subprocess.CompletedProcess([], 0)):
+                changed, errors = formatting._powershell(root, [path.name], False, False)
+            self.assertFalse(changed)
+            self.assertTrue(errors)
+            self.assertEqual(b"Write-Output 1", path.read_bytes())
+
     def test_bad_input_does_not_hide_the_other_file(self) -> None:
         written = []
 

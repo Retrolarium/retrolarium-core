@@ -184,7 +184,7 @@ class RepositoryTests(unittest.TestCase):
             self.assertTrue(any(p.startswith("blob ") for p in problems))
             self.assertTrue(any(p.startswith("commit ") for p in problems))
             # A push of the second commit over the first sends only the second.
-            line = f"refs/heads/main {second} refs/heads/main {first}\n"
+            line = f"refs/heads/новая\u00a0карта {second} refs/heads/новая\u3000карта {first}\n"
             problems, commits, blobs = stop_words.check_push(root, "origin", line, WORDS)
             self.assertEqual((1, 1, 1), (len(problems), commits, blobs))
             zero = "0" * 40

@@ -488,7 +488,7 @@ class SnesContractTests(unittest.TestCase):
         for field, value in (("copier_header_size", 512), ("container_size", True), ("mapping", "exhirom")):
             manifest = copy.deepcopy(self.manifest)
             manifest["input"][field] = value
-            self.refused(manifest, "inconsistent SNES input")
+            self.refused(manifest, r"manifest\.input\.mapping" if field == "mapping" else "inconsistent SNES input")
 
     def test_an_analysis_input_that_is_not_the_rom_is_refused(self) -> None:
         changed = write(self.root / "analysis", "w65c816/input.sfc", bytes(0x8000))

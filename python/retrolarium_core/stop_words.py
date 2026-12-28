@@ -360,8 +360,9 @@ def check_push(repo: Path, remote: str, updates: str, words: StopWords) -> tuple
     `<local ref> <local sha> <remote ref> <remote sha>`."""
     sending = []
     exclude = []
-    for line in updates.splitlines():
-        parts = line.split()
+    for line in updates.split("\n"):
+        # Git uses ASCII separators. Unicode spaces can be part of a ref.
+        parts = line.removesuffix("\r").split(" ")
         if len(parts) != 4 or parts[1] == _ZERO:
             continue
         sending.append(parts[1])

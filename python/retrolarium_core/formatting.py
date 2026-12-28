@@ -252,10 +252,18 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
     settings = repo / "PSScriptAnalyzerSettings.psd1" if own else DEFAULTS / "PSScriptAnalyzerSettings.psd1"
     script = (
         "param([string]$Settings, [string]$Folder)\n"
+        "$ErrorActionPreference = 'Stop'\n"
         "Import-Module PSScriptAnalyzer\n"
+        "$issues = $null\n"
+        "$null = [Management.Automation.Language.Parser]::ParseFile($Settings, [ref]$null, [ref]$issues)\n"
+        "if ($issues) { throw $issues[0].Message }\n"
         "Get-ChildItem -LiteralPath $Folder -File | ForEach-Object {\n"
         "  $text = [IO.File]::ReadAllText($_.FullName)\n"
-        "  $out = Invoke-Formatter -ScriptDefinition $text -Settings $Settings\n"
+        "  $out = $text\n"
+        "  if ($text.Length) {\n"
+        "    $out = Invoke-Formatter -ScriptDefinition $text -Settings $Settings\n"
+        "    if ([string]::IsNullOrWhiteSpace($out) -and $text.Trim().Length) { throw 'Empty formatter output' }\n"
+        "  }\n"
         "  [IO.File]::WriteAllText($_.FullName + '.out', $out, (New-Object Text.UTF8Encoding $false))\n"
         "}\n"
     )
@@ -284,10 +292,12 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
         )
         if result.returncode:
             return [], [result.stderr.strip() or result.stdout.strip()]
-        formatted = {
-            name: (work / f"{index}.ps1.out").read_bytes().decode("utf-8").replace("\r\n", "\n")
-            for index, name in enumerate(files)
-        }
+        formatted = {}
+        for index, name in enumerate(files):
+            output = work / f"{index}.ps1.out"
+            if not output.is_file():
+                return [], [f"{name}: missing PowerShell formatter output"]
+            formatted[name] = output.read_text(encoding="utf-8")
     return _changed_by_compare(repo, files, lambda name, text: formatted[name], check)
 
 
@@ -298,9 +308,13 @@ def _format_batches(
     changed: list[str] = []
     errors: list[str] = []
 
+    def failed(result: subprocess.CompletedProcess) -> bool:
+        # Prettier also exits with 1 on startup failure, without listing files.
+        return result.returncode not in allowed or (result.returncode != 0 and not _listed(result.stdout))
+
     def visit(batch: list[str]) -> None:
         result = _call([*probe, *_operands(batch)], repo)
-        if result.returncode not in allowed:
+        if failed(result):
             if len(batch) > 1:
                 mid = len(batch) // 2
                 visit(batch[:mid])
@@ -320,7 +334,7 @@ def _format_batches(
                 errors.append(result.stderr.strip() or f"failed to format {stale[0]}")
                 return
             result = _call([*probe, *_operands(stale)], repo)
-            if result.returncode not in allowed:
+            if failed(result):
                 errors.append(result.stderr.strip() or f"failed to verify {stale[0]}")
                 return
             remaining = _listed(result.stdout)
