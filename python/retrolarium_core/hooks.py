@@ -150,13 +150,11 @@ def markdown(repo: Path, check: bool) -> int:
     return formatting.run(repo, check)
 
 
-def _stop_words(*args: str, stdin: str | None = None) -> int:
+def _stop_words(*args: str, stdin: bytes | None = None) -> int:
     command = [sys.executable, "-m", "retrolarium_core.stop_words", *args]
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_CORE), environment.get("PYTHONPATH")]))
-    return subprocess.run(
-        command, input=stdin, text=True, encoding="utf-8", errors="strict", env=environment
-    ).returncode
+    return subprocess.run(command, input=stdin, env=environment).returncode
 
 
 def run(hook: str, args: list[str], repo: Path) -> int:
@@ -178,7 +176,9 @@ def run(hook: str, args: list[str], repo: Path) -> int:
             "push",
             args[0],
             str(repo),
-            stdin=sys.stdin.buffer.read().decode("utf-8") if hasattr(sys.stdin, "buffer") else sys.stdin.read(),
+            stdin=sys.stdin.buffer.read()
+            if hasattr(sys.stdin, "buffer")
+            else sys.stdin.read().encode("utf-8", "surrogateescape"),
         )
     raise SystemExit(f"unknown hook {hook}")
 

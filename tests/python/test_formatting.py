@@ -67,6 +67,42 @@ class FormatterFailureTests(unittest.TestCase):
         with mock.patch.object(formatting, "_call", return_value=failed):
             self.assertEqual(([], ["a.json: Node failed"]), formatting._json(Path("."), ["a.json"], False, True))
 
+    def test_powershell_keeps_the_input_encoding_and_line_endings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            line = 'Write-Output "Готово"'
+            for bom, newline in (("", "\n"), ("\ufeff", "\r\n")):
+                script = root / "example.ps1"
+                original = (bom + line + newline).encode()
+                script.write_bytes(original)
+
+                def call(command, repo):
+                    (Path(command[-1]) / "0.ps1.out").write_bytes((line + "\r\n").encode())
+                    return subprocess.CompletedProcess(command, 0)
+
+                with mock.patch.object(formatting, "_call", call):
+                    self.assertEqual(([], []), formatting._powershell(root, [script.name], False, False))
+                    self.assertEqual(script.read_bytes(), original)
+                    script.write_bytes(original.replace(b"Output ", b"Output   "))
+                    self.assertEqual(([script.name], []), formatting._powershell(root, [script.name], False, False))
+                    self.assertEqual(script.read_bytes(), original)
+
+    def test_one_powershell_error_keeps_other_results(self) -> None:
+        def call(command, repo):
+            folder = Path(command[-1])
+            (folder / "0.ps1.err").write_text("syntax error", encoding="utf-8")
+            (folder / "1.ps1.out").write_bytes(b"Write-Output 1\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(formatting, "_call", call):
+            root = Path(directory)
+            (root / "bad.ps1").write_bytes(b"(")
+            (root / "good.ps1").write_bytes(b"Write-Output    1\n")
+            changed, errors = formatting._powershell(root, ["bad.ps1", "good.ps1"], False, False)
+            self.assertEqual(changed, ["good.ps1"])
+            self.assertEqual(errors, ["bad.ps1: syntax error"])
+            self.assertEqual((root / "bad.ps1").read_bytes(), b"(")
+
     def test_incomplete_powershell_batch_does_not_replace_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

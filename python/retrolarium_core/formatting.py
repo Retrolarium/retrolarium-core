@@ -157,6 +157,9 @@ def _changed_by_compare(
         except UnicodeDecodeError as error:
             errors.append(f"{name}: not UTF-8 ({error.reason} at byte {error.start})")
             continue
+        except ValueError as error:
+            errors.append(f"{name}: {error}")
+            continue
         except subprocess.CalledProcessError as error:
             errors.append(f"{name}: {_failure(error)}")
             continue
@@ -170,15 +173,15 @@ def _changed_by_compare(
 # --- the tools ---------------------------------------------------------------
 
 
-def _module_missing(module: str, install: str) -> Callable[[], str | None]:
-    def missing() -> str | None:
-        try:
-            __import__(module)
-        except ImportError:
-            return f"{install}"
-        return None
+def _markdown_missing() -> str | None:
+    try:
+        from mdformat.plugins import PARSER_EXTENSIONS
 
-    return missing
+        if {"gfm", "tables"}.issubset(PARSER_EXTENSIONS):
+            return None
+    except ImportError:
+        pass
+    return "pip install mdformat mdformat-gfm mdformat-tables"
 
 
 def _program_missing(program: str, install: str) -> Callable[[], str | None]:
@@ -191,10 +194,19 @@ def _markdown(repo: Path, files: list[str], check: bool, own: bool) -> tuple[lis
 
     options = {"wrap": 80, "number": True}
     if own:
-        options = tomllib.loads((repo / ".mdformat.toml").read_text(encoding="utf-8"))
-    return _changed_by_compare(
-        repo, files, lambda name, text: mdformat.text(text, options=options, extensions={"gfm", "tables"}), check
-    )
+        try:
+            options = tomllib.loads((repo / ".mdformat.toml").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return [], [f".mdformat.toml: {exc}"]
+
+    def render(name: str, text: str) -> str:
+        try:
+            return mdformat.text(text, options=options, extensions={"gfm", "tables"})
+        except Exception as exc:
+            # Third-party extensions do not share an exception hierarchy.
+            raise ValueError(f"mdformat: {exc}") from exc
+
+    return _changed_by_compare(repo, files, render, check)
 
 
 def _python(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
@@ -257,14 +269,19 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
         "$issues = $null\n"
         "$null = [Management.Automation.Language.Parser]::ParseFile($Settings, [ref]$null, [ref]$issues)\n"
         "if ($issues) { throw $issues[0].Message }\n"
-        "Get-ChildItem -LiteralPath $Folder -File | ForEach-Object {\n"
-        "  $text = [IO.File]::ReadAllText($_.FullName)\n"
-        "  $out = $text\n"
-        "  if ($text.Length) {\n"
-        "    $out = Invoke-Formatter -ScriptDefinition $text -Settings $Settings\n"
-        "    if ([string]::IsNullOrWhiteSpace($out) -and $text.Trim().Length) { throw 'Empty formatter output' }\n"
+        "Get-ChildItem -LiteralPath $Folder -File -Filter '*.ps1' | ForEach-Object {\n"
+        "  $path = $_.FullName\n"
+        "  try {\n"
+        "    $text = [IO.File]::ReadAllText($path)\n"
+        "    $out = $text\n"
+        "    if ($text.Length) {\n"
+        "      $out = Invoke-Formatter -ScriptDefinition $text -Settings $Settings\n"
+        "      if ([string]::IsNullOrWhiteSpace($out) -and $text.Trim().Length) { throw 'Empty formatter output' }\n"
+        "    }\n"
+        "    [IO.File]::WriteAllText($path + '.out', $out, (New-Object Text.UTF8Encoding $false))\n"
+        "  } catch {\n"
+        "    [IO.File]::WriteAllText($path + '.err', $_.Exception.Message)\n"
         "  }\n"
-        "  [IO.File]::WriteAllText($_.FullName + '.out', $out, (New-Object Text.UTF8Encoding $false))\n"
         "}\n"
     )
     with tempfile.TemporaryDirectory() as directory:
@@ -293,12 +310,24 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
         if result.returncode:
             return [], [result.stderr.strip() or result.stdout.strip()]
         formatted = {}
+        errors = []
         for index, name in enumerate(files):
             output = work / f"{index}.ps1.out"
-            if not output.is_file():
-                return [], [f"{name}: missing PowerShell formatter output"]
-            formatted[name] = output.read_text(encoding="utf-8")
-    return _changed_by_compare(repo, files, lambda name, text: formatted[name], check)
+            error = work / f"{index}.ps1.err"
+            if error.is_file() or not output.is_file():
+                detail = error.read_text(encoding="utf-8") if error.is_file() else "missing PowerShell formatter output"
+                errors.append(f"{name}: {detail}")
+                continue
+            # Invoke-Formatter emits host line endings without a BOM. Keep
+            # the input convention, including the marker Windows PowerShell
+            # needs to recognise UTF-8 scripts on legacy code pages.
+            source = (work / f"{index}.ps1").read_bytes()
+            text = output.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+            if b"\r\n" in source:
+                text = text.replace("\n", "\r\n")
+            formatted[name] = ("\ufeff" if source.startswith(b"\xef\xbb\xbf") else "") + text
+    changed, failures = _changed_by_compare(repo, list(formatted), lambda name, text: formatted[name], check)
+    return changed, errors + failures
 
 
 def _format_batches(
@@ -409,7 +438,7 @@ LANGUAGES = (
         ("*.md",),
         (".mdformat.toml",),
         _markdown,
-        _module_missing("mdformat", "pip install mdformat mdformat-gfm mdformat-tables"),
+        _markdown_missing,
     ),
     Language("Python", ("*.py",), ("ruff.toml", ".ruff.toml"), _python, _program_missing("ruff", "pip install ruff")),
     Language(

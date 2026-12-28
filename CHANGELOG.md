@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep PowerShell encodings and line endings, isolate formatter errors and check
+  Markdown extensions. Honour Git comment prefixes and preserve ref bytes and
+  Unicode diagnostics across hooks.
+
 - Read Japanese cartridge titles, correct invalid work RAM ranges, and use the
   required fields in the packaged project schemas. Support multi-config test
   builds and optional compact Enigma compression.

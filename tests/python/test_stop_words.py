@@ -169,6 +169,17 @@ class RepositoryTests(unittest.TestCase):
                 problems = stop_words.check_message(root, message, WORDS)
             self.assertEqual(["author_ident: examplecorp", "commit message: примерн"], sorted(problems))
 
+    def test_verbose_patch_follows_git_comment_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = repository(folder)
+            message = root / "message"
+            for value, prefix in [(";", ";"), ("auto", "!"), ("#", "#")]:
+                git(root, "config", "core.commentChar", value)
+                message.write_text(
+                    f"Change\n{prefix} examplecorp\n{prefix} ----- >8 -----\n-examplecorp\n", encoding="utf-8"
+                )
+                self.assertEqual(stop_words.check_message(root, message, WORDS), [])
+
     def test_the_history_and_a_push_are_checked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = repository(directory)

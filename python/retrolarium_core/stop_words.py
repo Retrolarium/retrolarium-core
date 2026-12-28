@@ -284,14 +284,34 @@ def check_staged(repo: Path, words: StopWords) -> list[str]:
     return problems
 
 
+def _comment_prefix(repo: Path, text: str) -> str:
+    try:
+        config = _git(repo, "config", "--get-regexp", r"^core\.comment(char|string)$")
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == 1:
+            return "#"
+        raise
+    prefix = config.decode("utf-8").splitlines()[-1].partition(" ")[2]
+    if prefix.lower() != "auto":
+        return prefix or "#"
+    # Git leaves the chosen character on the verbose scissors line,
+    # or as a standalone separator in its generated status block.
+    for pattern in (r"(?m)^([#;@!$%^&|:]) -+ >8 -+$", r"(?m)^([#;@!$%^&|:])$\n\1 "):
+        match = re.search(pattern, text)
+        if match:
+            return match[1]
+    return "#"
+
+
 def check_message(repo: Path, message: Path, words: StopWords) -> list[str]:
     """Problems in a commit message (comment lines aside) and in the author
     and committer identities the commit will carry."""
     text = message.read_text(encoding="utf-8", errors="replace")
     # The patch appended by git commit --verbose is outside the message.
-    text = re.split(r"(?m)^# -+ >8 -+\s*$", text, maxsplit=1)[0]
+    prefix = _comment_prefix(repo, text)
+    text = re.split(r"(?m)^" + re.escape(prefix) + r" -+ >8 -+\s*$", text, maxsplit=1)[0]
     problems = []
-    found = words.find("\n".join(line for line in text.splitlines() if not line.startswith("#")))
+    found = words.find("\n".join(line for line in text.splitlines() if not line.startswith(prefix)))
     if found:
         problems.append(f"commit message: {', '.join(found)}")
     for variable in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
@@ -383,6 +403,9 @@ def _is_remote(repo: Path, name: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(prog="stop_words", description=__doc__.split("\n", 1)[0])
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check").add_argument("root", nargs="?", type=Path, default=Path("."))
