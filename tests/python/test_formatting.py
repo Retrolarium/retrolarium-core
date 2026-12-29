@@ -94,6 +94,17 @@ class FormatterFailureTests(unittest.TestCase):
         with mock.patch.object(formatting, "_call", return_value=failed):
             self.assertEqual(([], ["a.json: Node failed"]), formatting._json(Path("."), ["a.json"], False, True))
 
+    def test_numeric_java_versions_and_pwsh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "Retrolarium" / "formatters"
+            folder.mkdir(parents=True)
+            for version in ("1.9", "1.28.0"):
+                (folder / f"google-java-format-{version}-all-deps.jar").touch()
+            with mock.patch.dict(formatting.os.environ, {"LOCALAPPDATA": directory, "RETROLARIUM_JAVA_FORMAT": ""}):
+                self.assertEqual(formatting.java_format_jar().name, "google-java-format-1.28.0-all-deps.jar")
+        with mock.patch.object(shutil, "which", side_effect=lambda name: "/bin/pwsh" if name == "pwsh" else None):
+            self.assertEqual(formatting._powershell_executable(), "/bin/pwsh")
+
     def test_powershell_keeps_the_input_encoding_and_line_endings(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

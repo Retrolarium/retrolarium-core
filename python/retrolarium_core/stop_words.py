@@ -77,9 +77,14 @@ class StopWords:
             object.__setattr__(
                 self, "_pattern", re.compile("|".join(_word_pattern(word) for word in self.words), re.IGNORECASE)
             )
-        if self.allowed:
+        if any(self.allowed):
             object.__setattr__(
-                self, "_allow", re.compile("|".join(re.escape(text) for text in self.allowed), re.IGNORECASE)
+                self,
+                "_allow",
+                re.compile(
+                    "|".join(re.escape(text) for text in sorted(self.allowed, key=len, reverse=True) if text),
+                    re.IGNORECASE,
+                ),
             )
 
     @classmethod
@@ -105,7 +110,19 @@ class StopWords:
         if self._pattern is None:
             return []
         if self._allow is not None:
-            text = self._allow.sub(lambda match: " " * len(match.group()), text)
+            # A second phrase can start within the first. Search the
+            # original text, appending only the newly covered suffix.
+            parts = []
+            covered = 0
+            start = 0
+            while match := self._allow.search(text, start):
+                start = match.start() + 1
+                if match.end() <= covered:
+                    continue
+                parts.extend((text[covered : match.start()], " " * (match.end() - max(covered, match.start()))))
+                covered = match.end()
+            if covered:
+                text = "".join(parts) + text[covered:]
         return sorted({match.group().lower() for match in self._pattern.finditer(text)})
 
     def find_bytes(self, data: bytes) -> list[str]:
@@ -316,8 +333,11 @@ def check_message(repo: Path, message: Path, words: StopWords) -> list[str]:
     editing = os.environ.get("GIT_EDITOR") != ":"
     strip = mode == "strip" or (mode == "default" and editing)
     prefix = _comment_prefix(repo, text)
-    if editing and (strip or mode == "scissors"):
-        text = re.split(r"(?m)^" + re.escape(prefix) + r" -+ >8 -+\s*$", text, maxsplit=1)[0]
+    if editing:
+        sections = re.split(r"(?m)^" + re.escape(prefix) + r" -+ >8 -+[ \t]*$", text, maxsplit=1)
+        # With -v Git appends a disposable diff even in whitespace mode.
+        if len(sections) == 2 and (strip or mode == "scissors" or re.search(r"(?m)^diff --git ", sections[1])):
+            text = sections[0]
     if strip:
         text = "\n".join(line for line in text.split("\n") if not line.startswith(prefix))
     problems = []
@@ -377,7 +397,15 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
 
 def check_history(repo: Path, words: StopWords, every_ref: bool = False) -> tuple[list[str], int, int]:
     """Problems in everything reachable from the branches and tags."""
-    problems, commits, blobs = check_objects(repo, ["--all"] if every_ref else ["--branches", "--tags"], words)
+    revisions = ["--all"] if every_ref else ["--branches", "--tags"]
+    try:
+        _git(repo, "rev-parse", "--verify", "--quiet", "HEAD")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+    else:
+        revisions.append("HEAD")
+    problems, commits, blobs = check_objects(repo, revisions, words)
     patterns = [] if every_ref else ["refs/heads", "refs/tags"]
     names = _git(repo, "for-each-ref", "--format=%(refname)", *patterns)
     for name in names.decode("utf-8", errors="surrogateescape").split("\n"):
@@ -452,6 +480,19 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("where").add_argument("root", nargs="?", type=Path, default=Path("."))
     args = parser.parse_args(argv)
 
+    try:
+        return _run(args)
+    except (OSError, ValueError, subprocess.CalledProcessError, GitObjectError) as error:
+        detail = (
+            error.stderr.decode("utf-8", "replace").strip()
+            if isinstance(error, subprocess.CalledProcessError) and error.stderr
+            else str(error)
+        )
+        print(f"STOP-WORD CHECK FAILED: {detail}", file=sys.stderr)
+        return 1
+
+
+def _run(args: argparse.Namespace) -> int:
     root = (args.root if hasattr(args, "root") else args.repo).resolve()
     words = load(root)
     if words is None:
@@ -463,22 +504,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "where":
         print(f"{words.source}: {len(words.words)} stop words, {len(words.allowed)} allowed texts")
         return 0
-    try:
-        if args.command == "check":
-            problems, what = check_tree(root, words), root.name
-        elif args.command == "staged":
-            problems, what = check_staged(root, words), "the staged changes"
-        elif args.command == "message":
-            problems, what = check_message(root, args.file, words), "the commit message"
-        elif args.command == "history":
-            problems, commits, blobs = check_history(root, words, args.all)
-            what = f"the history of {root.name} ({commits} commits, {blobs} blobs)"
-        else:
-            problems, commits, blobs = check_push(root, args.remote, read_push_input(), words)
-            what = f"the push to {args.remote} ({commits} commits, {blobs} blobs)"
-    except GitObjectError as error:
-        print(f"STOP-WORD CHECK FAILED: {error}", file=sys.stderr)
-        return 1
+    if args.command == "check":
+        problems, what = check_tree(root, words), root.name
+    elif args.command == "staged":
+        problems, what = check_staged(root, words), "the staged changes"
+    elif args.command == "message":
+        problems, what = check_message(root, args.file, words), "the commit message"
+    elif args.command == "history":
+        problems, commits, blobs = check_history(root, words, args.all)
+        what = f"the history of {root.name} ({commits} commits, {blobs} blobs)"
+    else:
+        problems, commits, blobs = check_push(root, args.remote, read_push_input(), words)
+        what = f"the push to {args.remote} ({commits} commits, {blobs} blobs)"
     for problem in problems:
         print(problem)
     print(f"{len(problems)} stop words in {what}", file=sys.stderr)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Handle overlapping allowed phrases, verbose messages and detached history.
+  Report configuration failures and find the latest Java formatter and
+  PowerShell 7.
+
 - Require integer FDS file IDs and document the order of Enigma base tile and
   flip flag operations.
 

@@ -40,6 +40,7 @@ import argparse
 from dataclasses import dataclass
 import fnmatch
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -260,6 +261,10 @@ def _lua(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str
     return _changed_by_compare(repo, files, format_text, check)
 
 
+def _powershell_executable() -> str | None:
+    return shutil.which("powershell") or shutil.which("pwsh")
+
+
 def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
     settings = repo / "PSScriptAnalyzerSettings.psd1" if own else DEFAULTS / "PSScriptAnalyzerSettings.psd1"
     script = (
@@ -293,7 +298,7 @@ def _powershell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[l
             (work / f"{index}.ps1").write_bytes((repo / name).read_bytes())
         result = _call(
             [
-                "powershell",
+                _powershell_executable(),
                 "-NoProfile",
                 "-NonInteractive",
                 "-ExecutionPolicy",
@@ -401,8 +406,11 @@ def java_format_jar() -> Path | None:
     if named:
         return Path(named) if Path(named).is_file() else None
     folder = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "Retrolarium" / "formatters"
-    jars = sorted(folder.glob("google-java-format-*-all-deps.jar"))
-    return jars[-1] if jars else None
+
+    def version(path: Path) -> tuple[int, ...]:
+        return tuple(map(int, re.findall(r"[0-9]+", path.name)))
+
+    return max(folder.glob("google-java-format-*-all-deps.jar"), key=version, default=None)
 
 
 def _java(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[str], list[str]]:
@@ -416,11 +424,11 @@ def _shell(repo: Path, files: list[str], check: bool, own: bool) -> tuple[list[s
 
 
 def _powershell_missing() -> str | None:
-    if not shutil.which("powershell"):
+    if not _powershell_executable():
         return "PowerShell"
     found = subprocess.run(
         [
-            "powershell",
+            _powershell_executable(),
             "-NoProfile",
             "-NonInteractive",
             "-Command",
