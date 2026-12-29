@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ def _validate_build_runner(
     manifest: dict[str, Any],
     build: dict[str, Any],
     *,
+    checked: set[Path],
     suite: str,
     recipe: str,
 ) -> None:
@@ -57,6 +59,7 @@ def _validate_build_runner(
     output = artifact_path(root, build.get("output"))
     source = manifest["source"]
     inputs = {artifact_path(root, unit) for unit in source["units"]}
+    inputs.update(checked)
     if "header_unit" in source:
         inputs.add(artifact_path(root, source["header_unit"]))
     assets = _mapping(manifest.get("assets"), "assets").get("items")
@@ -117,8 +120,10 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _validate_hashed_file(root: Path, record: dict[str, Any], name: str) -> Path:
+def _validate_hashed_file(root: Path, record: dict[str, Any], name: str, *, checked: set[Path] | None = None) -> Path:
     path = artifact_path(root, record.get("path"))
+    if checked is not None:
+        checked.add(path)
     if not path.is_file():
         raise ContractError(f"{name} artifact does not exist: {path}")
     expected = record.get("sha256")
@@ -171,6 +176,8 @@ def _required_fields(manifest: dict, platform: str) -> None:
 
 
 def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True) -> None:
+    checked: set[Path] = set()
+    check_file = partial(_validate_hashed_file, checked=checked)
     _required_fields(manifest, "nes")
     if manifest.get("schema") != "retrolarium.nes.disassembly":
         raise ContractError("unsupported disassembly manifest schema")
@@ -192,7 +199,7 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
         raise ContractError("backend.banks must be a non-empty list")
     for index, value in enumerate(banks):
         bank = _mapping(value, f"backend.banks[{index}]")
-        _validate_hashed_file(
+        check_file(
             analysis_root,
             {
                 "path": bank.get("analysis_input"),
@@ -200,7 +207,7 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
             },
             f"bank {index} analysis input",
         )
-        _validate_hashed_file(
+        check_file(
             analysis_root,
             {
                 "path": bank.get("facts"),
@@ -212,9 +219,15 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
     facts = _mapping(manifest.get("facts"), "facts")
     symbols = _mapping(manifest.get("symbols"), "symbols")
     pointers = _mapping(manifest.get("pointers"), "pointers")
-    _validate_hashed_file(root, facts, "facts")
-    _validate_hashed_file(root, symbols, "symbols")
-    _validate_hashed_file(root, pointers, "pointers")
+    for role, record, suffix in (
+        ("facts", facts, "instructions"),
+        ("symbols", symbols, "symbols"),
+        ("pointers", pointers, "pointers"),
+    ):
+        path = check_file(root, record, role)
+        doc = _read_json_artifact(path, role)
+        if doc.get("schema") != "retrolarium.nes." + suffix or doc.get("schema_version") != 1:
+            raise ContractError(f"Incorrect NES {role} schema")
 
     source = _mapping(manifest.get("source"), "source")
     units = source.get("units")
@@ -240,7 +253,7 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
     project_directory = artifact_path(root, build.get("project_directory"))
     if not project_directory.is_dir():
         raise ContractError("build project directory does not exist")
-    _validate_build_runner(root, manifest, build, suite="nes", recipe="ca65-ld65-v1")
+    _validate_build_runner(root, manifest, build, checked=checked, suite="nes", recipe="ca65-ld65-v1")
     operation_artifact = build.get("output")
     if not (operation_artifact == verify.get("artifact") == launch.get("artifact")):
         raise ContractError("build, verify and launch artifacts differ")
@@ -421,6 +434,8 @@ def validate_megadrive_disassembly_manifest(
     manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True
 ) -> None:
     """Validate the public v1 dual-CPU Mega Drive project contract."""
+    checked: set[Path] = set()
+    check_file = partial(_validate_hashed_file, checked=checked)
     _required_fields(manifest, "megadrive")
     if manifest.get("schema") != "retrolarium.megadrive.disassembly":
         raise ContractError("unsupported Mega Drive disassembly manifest schema")
@@ -444,7 +459,7 @@ def validate_megadrive_disassembly_manifest(
     records: dict[str, tuple[Path, dict[str, Any]]] = {}
     for name in ("analysis", "pointers", "symbols", "cross_cpu_evidence"):
         record = _mapping(manifest.get(name), name)
-        path = _validate_hashed_file(root, record, name)
+        path = check_file(root, record, name)
         records[name] = (path, _read_json_artifact(path, name))
 
     analysis_path, analysis = records["analysis"]
@@ -487,7 +502,7 @@ def validate_megadrive_disassembly_manifest(
             ("raw_facts", "raw_facts_sha256"),
             ("report", "report_sha256"),
         ):
-            _validate_hashed_file(
+            check_file(
                 analysis_root,
                 {"path": program.get(field), "sha256": program.get(hash_field)},
                 f"analysis program {cpu_id} {field}",
@@ -500,7 +515,7 @@ def validate_megadrive_disassembly_manifest(
             "abstract_decoder_seeds",
         ):
             if key in program or key + "_sha256" in program:
-                _validate_hashed_file(
+                check_file(
                     analysis_root,
                     {"path": program.get(key), "sha256": program.get(key + "_sha256")},
                     f"analysis program {cpu_id} {key}",
@@ -589,7 +604,7 @@ def validate_megadrive_disassembly_manifest(
         edge_ids.add(edge_id)
         if target.get("cpu_id") != edge_owners.get(edge_id):
             raise ContractError(f"cross-CPU edge {edge_id} names the wrong Z80 program")
-        payload = _validate_hashed_file(
+        payload = check_file(
             analysis_root,
             {"path": edge.get("payload"), "sha256": edge.get("payload_sha256")},
             f"cross-CPU edge {edge_id} payload",
@@ -605,7 +620,7 @@ def validate_megadrive_disassembly_manifest(
         if program["address_space"] != "z80":
             continue
         ids = program["derived_from"]
-        parts = sorted(fragments[key] for key in ([ids] if isinstance(ids, str) else ids))
+        parts = [fragments[key] for key in ([ids] if isinstance(ids, str) else ids)]
         cursor = program.get("load_address", parts[0][0])
         digest = hashlib.sha256()
         for address, block in parts:
@@ -666,7 +681,7 @@ def validate_megadrive_disassembly_manifest(
     project_directory = artifact_path(root, build.get("project_directory"))
     if not project_directory.is_dir():
         raise ContractError("build project directory does not exist")
-    _validate_build_runner(root, manifest, build, suite="megadrive", recipe="asl-p2bin-v1")
+    _validate_build_runner(root, manifest, build, checked=checked, suite="megadrive", recipe="asl-p2bin-v1")
     if not (build.get("output") == verify.get("artifact") == launch.get("artifact")):
         raise ContractError("build, verify and launch artifacts differ")
     artifact_path(root, build.get("output"))
@@ -701,6 +716,8 @@ def validate_megadrive_disassembly_manifest(
 
 def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, verify_rebuilt: bool = True) -> None:
     """Validate the public v1 multi-program plain LoROM/HiROM contract."""
+    checked: set[Path] = set()
+    check_file = partial(_validate_hashed_file, checked=checked)
     _required_fields(manifest, "snes")
     if manifest.get("schema") != "retrolarium.snes.disassembly":
         raise ContractError("unsupported SNES disassembly manifest schema")
@@ -732,7 +749,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     records: dict[str, tuple[Path, dict[str, Any]]] = {}
     for name in ("analysis", "pointers", "symbols", "cross_cpu_evidence"):
         record = _mapping(manifest.get(name), name)
-        path = _validate_hashed_file(root, record, name)
+        path = check_file(root, record, name)
         records[name] = (path, _read_json_artifact(path, name))
     analysis_path, analysis = records["analysis"]
     if (
@@ -771,7 +788,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
         }.get(space)
         if expected is None or (program.get("language"), program.get("byte_order")) != expected:
             raise ContractError(f"analysis program {cpu_id} has inconsistent architecture")
-        analysis_input = _validate_hashed_file(
+        analysis_input = check_file(
             analysis_root,
             {
                 "path": program.get("analysis_input"),
@@ -785,7 +802,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
             if analysis_input.stat().st_size != rom_size or _sha256(analysis_input) != rom_sha:
                 raise ContractError("SNES main analysis input differs from cartridge ROM")
             main_payload = analysis_input.read_bytes()
-            state_path = _validate_hashed_file(
+            state_path = check_file(
                 analysis_root,
                 {
                     "path": program.get("instructions"),
@@ -818,13 +835,26 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
                     ("raw_facts", "raw_facts_sha256"),
                     ("report", "report_sha256"),
                 ):
-                    _validate_hashed_file(
+                    check_file(
                         analysis_root,
                         {"path": program.get(field), "sha256": program.get(hash_field)},
                         f"SPC700 program {cpu_id} {field}",
                     )
     if main_payload is None:
         raise ContractError("SNES analysis has no W65C816 program")
+    header = b""
+    if copier_size:
+        project = artifact_path(
+            root,
+            _mapping(_mapping(manifest.get("operations"), "operations").get("build"), "build").get("project_directory"),
+        )
+        path = artifact_path(project, "assets/copier-header.bin")
+        checked.add(path)
+        if not path.is_file() or path.stat().st_size != copier_size:
+            raise ContractError("Missing or incomplete SNES copier header")
+        header = path.read_bytes()
+    if hashlib.sha256(header + main_payload).hexdigest() != container_sha:
+        raise ContractError("SNES input does not match the container hash")
 
     pointers = records["pointers"][1]
     symbols = records["symbols"][1]
@@ -881,7 +911,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
             or target_end - target_start + 1 != size
         ):
             raise ContractError(f"invalid SNES cross-CPU edge at index {index}")
-        payload = _validate_hashed_file(
+        payload = check_file(
             analysis_root,
             {"path": edge.get("payload"), "sha256": edge.get("payload_sha256")},
             f"SNES cross-CPU edge {edge_id} payload",
@@ -907,7 +937,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     asset_derivations: set[str] = set()
     for index, value in enumerate(items):
         item = _mapping(value, f"assets.items[{index}]")
-        path = _validate_hashed_file(root, item, f"SNES asset {index}")
+        path = check_file(root, item, f"SNES asset {index}")
         if path.stat().st_size != item.get("size") or item.get("kind") != "spc700-program":
             raise ContractError(f"invalid SNES asset at index {index}")
         edge = item.get("derived_from")
@@ -930,7 +960,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     for unit in units:
         if not artifact_path(root, unit).is_file():
             raise ContractError("SNES source unit does not exist")
-    _validate_hashed_file(root, _mapping(source.get("emission"), "source.emission"), "emission")
+    check_file(root, _mapping(source.get("emission"), "source.emission"), "emission")
     coverage = _mapping(source.get("coverage"), "source.coverage")
     categories = (
         "instruction_bytes",
@@ -968,7 +998,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
         or launch.get("supported_modes") != ["interactive-plan", "smoke"]
     ):
         raise ContractError("invalid SNES project operation contract")
-    _validate_build_runner(root, manifest, build, suite="nes", recipe="ca65-ld65-v1")
+    _validate_build_runner(root, manifest, build, checked=checked, suite="nes", recipe="ca65-ld65-v1")
 
     verification = _mapping(manifest.get("verification"), "verification")
     if verify_rebuilt and verification.get("status") == "exact":

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep analysis files out of build destinations and verify NES document roles,
+  Z80 fragment order and SNES copier headers.
+
 - Check published ref names and all tracked paths, retain decodable text and
   report incomplete pre-push checks.
 

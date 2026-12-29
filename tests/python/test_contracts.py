@@ -182,11 +182,11 @@ class ContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             records = {
-                "analysis/instructions.json": b"facts",
-                "analysis/pointers.json": b"pointers",
+                "analysis/instructions.json": b'{"schema":"retrolarium.nes.instructions","schema_version":1}',
+                "analysis/pointers.json": b'{"schema":"retrolarium.nes.pointers","schema_version":1}',
                 "analysis/banks/bank00/analysis-input.nes": b"rom",
                 "analysis/banks/bank00/instructions.tsv": b"tsv",
-                "generated/symbols.json": b"symbols",
+                "generated/symbols.json": b'{"schema":"retrolarium.nes.symbols","schema_version":1}',
             }
             for relative, payload in records.items():
                 path = root / relative
@@ -283,6 +283,10 @@ class ContractTests(unittest.TestCase):
             }
 
             validate_disassembly_manifest(manifest, root)
+            with self.assertRaisesRegex(ContractError, "schema"):
+                validate_disassembly_manifest(
+                    {**manifest, "symbols": manifest["facts"], "facts": manifest["symbols"]}, root
+                )
             validate_disassembly_manifest({**manifest, "assets": {**manifest["assets"], "items": []}}, root)
             with self.assertRaisesRegex(ContractError, "mode"):
                 validate_disassembly_manifest({k: v for k, v in manifest.items() if k != "mode"}, root)
