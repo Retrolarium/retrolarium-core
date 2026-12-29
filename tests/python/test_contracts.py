@@ -425,6 +425,14 @@ def snes_project(root: Path) -> dict:
 
 
 class MegaDriveContractTests(unittest.TestCase):
+    def test_asset_coordinates_match_the_analysis_input(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            manifest = megadrive_project(root)
+            manifest["assets"]["items"][0]["rom_file_offset"] += 1
+            with self.assertRaisesRegex(ContractError, "original ROM"):
+                validate_disassembly_manifest(manifest, root)
+
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

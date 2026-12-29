@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Check build and Z80 prebuild paths against project inputs, enforce schema
+  constraints and match extracted assets to image regions.
+
 - Allow callers to supply project-relative files to the shared formatters when
   checking an unpacked project. Keep Git listing errors visible for normal
   checkouts.

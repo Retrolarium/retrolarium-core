@@ -40,6 +40,7 @@ def artifact_path(root: Path, value: object) -> Path:
 
 def _validate_build_runner(
     root: Path,
+    manifest: dict[str, Any],
     build: dict[str, Any],
     *,
     suite: str,
@@ -53,6 +54,16 @@ def _validate_build_runner(
         not isinstance(argv, list) or not argv or any(not isinstance(value, str) or not value for value in argv)
     ):
         raise ContractError("build argv must be a non-empty string array")
+    output = artifact_path(root, build.get("output"))
+    source = manifest["source"]
+    inputs = {artifact_path(root, unit) for unit in source["units"]}
+    if "header_unit" in source:
+        inputs.add(artifact_path(root, source["header_unit"]))
+    assets = _mapping(manifest.get("assets"), "assets").get("items")
+    if isinstance(assets, list):
+        inputs.update(artifact_path(root, _mapping(item, "asset").get("path")) for item in assets)
+    if output in inputs:
+        raise ContractError("build output overlaps a project input")
     if runner != "retrolarium-kit":
         return
     if build.get("toolchain_suite") != suite or build.get("recipe") != recipe:
@@ -63,18 +74,39 @@ def _validate_build_runner(
     for field in ("source", "linker_config"):
         if field in paths and not paths[field].is_file():
             raise ContractError(f"build {field} does not exist")
-    output = artifact_path(root, build.get("output"))
     try:
         output.relative_to(project_directory)
     except ValueError as exc:
         raise ContractError("build output must be inside project_directory") from exc
     # The kit deletes the outputs before it builds: none may be an input.
-    paths["output"] = output.resolve()
-    written = [field for field in ("object", "map", "output") if field in paths]
-    for field in written:
-        for other, path in paths.items():
-            if other != field and path == paths[field]:
+    paths["output"] = output
+    if build.get("debug") is not None:
+        paths["debug"] = artifact_path(project_directory, build["debug"])
+    if recipe == "asl-p2bin-v1":
+        paths["wrapper"] = paths["object"].with_name("retrolarium-main.68k")
+        paths["listing"] = paths["wrapper"].with_suffix(".lst")
+        steps = build.get("z80_prebuild", [])
+        if not isinstance(steps, list):
+            raise ContractError("Z80 prebuild must be an array")
+        for index, step in enumerate(steps):
+            prefix = f"z80_prebuild[{index}]"
+            step = _mapping(step, prefix)
+            asm = artifact_path(project_directory, step.get("source"))
+            if not asm.is_file() or asm.suffix.lower() != ".asm":
+                raise ContractError(f"{prefix} requires an existing .asm source")
+            inputs.add(asm)
+            obj = artifact_path(project_directory, step.get("object"))
+            paths[prefix + ".object"] = obj
+            paths[prefix + ".listing"] = obj.with_suffix(".lst")
+            paths[prefix + ".output"] = artifact_path(project_directory, step.get("output"))
+    for field, path in paths.items():
+        if field in ("source", "linker_config"):
+            continue
+        for other, value in paths.items():
+            if field != other and value == path:
                 raise ContractError(f"build {field} must not be the same file as its {other}")
+        if path in inputs:
+            raise ContractError(f"build {field} overlaps a project input")
 
 
 def _sha256(path: Path) -> str:
@@ -104,14 +136,36 @@ def _required_fields(manifest: dict, platform: str) -> None:
     schema = json.loads(path.read_text(encoding="utf-8"))
 
     def visit(value: object, rule: dict, name: str) -> None:
+        if "$ref" in rule:
+            rule = schema["$defs"][rule["$ref"].split("/")[-1]]
         if ("const" in rule and value != rule["const"]) or ("enum" in rule and value not in rule["enum"]):
             raise ContractError(f"unsupported {name}: {value!r}")
-        if "required" in rule:
+        kind = rule.get("type")
+        if kind == "integer" and (not _integer(value) or value < rule.get("minimum", value)):
+            if platform == "snes" and name.startswith("manifest.input."):
+                raise ContractError(f"inconsistent SNES input: {name}")
+            raise ContractError(f"invalid integer for {name}")
+        if kind == "string" and (not isinstance(value, str) or len(value) < rule.get("minLength", 0)):
+            raise ContractError(f"invalid string for {name}")
+        if kind == "array":
+            if not isinstance(value, list) or len(value) < rule.get("minItems", 0):
+                raise ContractError(f"invalid array for {name}")
+            if "items" in rule:
+                for index, item in enumerate(value):
+                    visit(item, rule["items"], f"{name}[{index}]")
+        if kind == "object" or "required" in rule:
             obj = _mapping(value, name)
-            for key in rule["required"]:
+            properties = rule.get("properties", {})
+            if rule.get("additionalProperties") is False and obj.keys() - properties.keys():
+                raise ContractError(f"unknown properties in {name}: {sorted(obj.keys() - properties.keys())}")
+            for key in rule.get("required", []):
                 if key not in obj:
                     raise ContractError(f"{name}.{key} is required")
-                visit(obj[key], rule.get("properties", {}).get(key, {}), f"{name}.{key}")
+            if "schema_version" in obj and not _integer(obj["schema_version"]):
+                raise ContractError(f"{name}.schema_version must be an integer")
+            for key in properties:
+                if key in obj:
+                    visit(obj[key], properties[key], f"{name}.{key}")
 
     visit(manifest, schema, "manifest")
 
@@ -186,7 +240,7 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
     project_directory = artifact_path(root, build.get("project_directory"))
     if not project_directory.is_dir():
         raise ContractError("build project directory does not exist")
-    _validate_build_runner(root, build, suite="nes", recipe="ca65-ld65-v1")
+    _validate_build_runner(root, manifest, build, suite="nes", recipe="ca65-ld65-v1")
     operation_artifact = build.get("output")
     if not (operation_artifact == verify.get("artifact") == launch.get("artifact")):
         raise ContractError("build, verify and launch artifacts differ")
@@ -233,6 +287,34 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
         actual = hashlib.sha256(payload).hexdigest()
         if len(payload) != size or actual != item.get("sha256"):
             raise ContractError(f"asset {identifier} slice does not match manifest")
+        region_name = {"container_header": "header", "trainer": "trainer", "chr_bank": "chr"}.get(item.get("kind"))
+        if region_name:
+            regions = input_record.get("regions")
+            region = (
+                next((r for r in regions if isinstance(r, dict) and r.get("name") == region_name), None)
+                if isinstance(regions, list)
+                else None
+            )
+            if (
+                not region
+                or not _integer(region.get("file_offset"))
+                or not _integer(region.get("size"))
+                or region["file_offset"] < 0
+                or region["file_offset"] + region["size"] > input_size
+                or item.get("rom_file_offset") != region["file_offset"] + offset
+                or region["size"] != path.stat().st_size
+                or region.get("sha256") != _sha256(path)
+            ):
+                raise ContractError(f"asset {identifier} differs from its input region")
+            if region_name == "chr" and not any(
+                isinstance(proj, dict)
+                and proj.get("region") == "chr"
+                and proj.get("physical_start") == offset
+                and proj.get("physical_end") == offset + size - 1
+                and proj.get("bank") == _mapping(item.get("address"), "asset.address").get("bank")
+                for proj in input_record["projections"]
+            ):
+                raise ContractError(f"asset {identifier} differs from its CHR projection")
 
     verification = _mapping(manifest.get("verification"), "verification")
     if verify_rebuilt and verification.get("status") == "exact":
@@ -266,7 +348,7 @@ def _read_json_artifact(path: Path, name: str) -> dict[str, Any]:
     return _mapping(value, name)
 
 
-def _validate_megadrive_assets(manifest: dict[str, Any], root: Path, input_size: int) -> None:
+def _validate_megadrive_assets(manifest: dict[str, Any], root: Path, input_size: int, rom: bytes | None = None) -> None:
     assets = _mapping(manifest.get("assets"), "assets")
     if assets.get("schema") != "retrolarium.assets" or assets.get("schema_version") != 1:
         raise ContractError("unsupported Mega Drive asset manifest")
@@ -292,6 +374,8 @@ def _validate_megadrive_assets(manifest: dict[str, Any], root: Path, input_size:
             raise ContractError(f"asset {identifier} has invalid ROM coordinates")
         if path.stat().st_size != size:
             raise ContractError(f"asset {identifier} size differs from its file")
+        if rom is not None and rom[offset : offset + size] != path.read_bytes():
+            raise ContractError(f"asset {identifier} differs from the original ROM at its offset")
         emission = item.get("rom_emission")
         if emission is None:
             occupied.append((offset, offset + size))
@@ -532,7 +616,11 @@ def validate_megadrive_disassembly_manifest(
         if digest.hexdigest() != program["analysis_input_sha256"]:
             raise ContractError("Z80 input differs from its copy fragments")
 
-    _validate_megadrive_assets(manifest, root, input_size)
+    main = next(program for program in programs if program["address_space"] == "m68k")
+    rom = artifact_path(analysis_root, main["analysis_input"])
+    if main["analysis_input_sha256"] != input_sha256:
+        raise ContractError("68000 analysis input differs from project input")
+    _validate_megadrive_assets(manifest, root, input_size, rom.read_bytes())
     source = _mapping(manifest.get("source"), "source")
     if source.get("dialect") not in {"asm68k-exact-first", "asl-exact-first"}:
         raise ContractError("unsupported Mega Drive source dialect")
@@ -578,7 +666,7 @@ def validate_megadrive_disassembly_manifest(
     project_directory = artifact_path(root, build.get("project_directory"))
     if not project_directory.is_dir():
         raise ContractError("build project directory does not exist")
-    _validate_build_runner(root, build, suite="megadrive", recipe="asl-p2bin-v1")
+    _validate_build_runner(root, manifest, build, suite="megadrive", recipe="asl-p2bin-v1")
     if not (build.get("output") == verify.get("artifact") == launch.get("artifact")):
         raise ContractError("build, verify and launch artifacts differ")
     artifact_path(root, build.get("output"))
@@ -880,7 +968,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
         or launch.get("supported_modes") != ["interactive-plan", "smoke"]
     ):
         raise ContractError("invalid SNES project operation contract")
-    _validate_build_runner(root, build, suite="nes", recipe="ca65-ld65-v1")
+    _validate_build_runner(root, manifest, build, suite="nes", recipe="ca65-ld65-v1")
 
     verification = _mapping(manifest.get("verification"), "verification")
     if verify_rebuilt and verification.get("status") == "exact":
