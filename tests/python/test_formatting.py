@@ -1,3 +1,4 @@
+import io
 import shutil
 import subprocess
 import sys
@@ -35,6 +36,28 @@ def _fake_ruff(command, *args, **kwargs):
 
 
 class FilesForTests(unittest.TestCase):
+    def test_explicit_project_files_need_no_index_and_respect_ignores(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / ".formatignore").write_bytes(b"old.py\n")
+            names = ["main.py", "old.py", "third_party/tool.py"]
+            (root / "third_party").mkdir()
+            for name in [*names, "other.py"]:
+                (root / name).write_bytes(b"x=1\n")
+            with (
+                mock.patch.object(formatting, "_git_files", side_effect=AssertionError("unexpected Git lookup")),
+                mock.patch.object(formatting.shutil, "which", return_value="ruff"),
+                mock.patch.object(formatting.subprocess, "run", side_effect=_fake_ruff),
+            ):
+                self.assertEqual(formatting.results(root, candidates=[]), [])
+                found = formatting.results(root, check=True, candidates=names)
+                self.assertEqual(found, [formatting.Result("Python", 1, ("main.py",))])
+                self.assertEqual((root / "main.py").read_bytes(), b"x=1\n")
+                self.assertEqual(formatting.run(root, out=io.StringIO(), candidates=names), 0)
+            self.assertEqual((root / "main.py").read_bytes(), b"x = 1\n")
+            for name in [*names[1:], "other.py"]:
+                self.assertEqual((root / name).read_bytes(), b"x=1\n")
+
     def test_third_party_trees_and_formatignore_paths_are_left_alone(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)

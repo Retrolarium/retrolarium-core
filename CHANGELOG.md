@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Allow callers to supply project-relative files to the shared formatters when
+  checking an unpacked project. Keep Git listing errors visible for normal
+  checkouts.
+
 - Preflight hook installation, respect Git message cleanup and object ID widths,
   report failed file listings and reset the native sanitizer option on
   reconfiguration.
