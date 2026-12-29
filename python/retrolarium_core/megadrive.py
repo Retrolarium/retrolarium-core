@@ -275,10 +275,10 @@ def parse_megadrive(data: bytes, source: Path | None = None) -> MegaDriveImage:
         raise MegaDriveError(f"reset vector 0x{reset_vector.raw_value:08X} resolves outside the file-backed ROM range")
 
     computed_checksum = cartridge_checksum(data, _cartridge_checksum_end(data))
-    if header.checksum == 0:
-        checksum_status = "absent"
-    elif header.checksum == computed_checksum:
+    if header.checksum == computed_checksum:
         checksum_status = "valid"
+    elif header.checksum == 0:
+        checksum_status = "absent"
     else:
         checksum_status = "mismatch"
 

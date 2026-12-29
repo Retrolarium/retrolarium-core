@@ -28,6 +28,10 @@ def cartridge(payload: bytes, padding: bytes = b"", start: int = 0) -> bytes:
 
 
 class MegaDriveChecksumTests(unittest.TestCase):
+    def test_zero_is_valid_when_the_sum_wraps(self):
+        image = parse_megadrive(cartridge(bytes.fromhex("ffff0001")))
+        self.assertEqual(image.checksum_status, "valid")
+
     def test_title_and_ram_defaults(self):
         data = bytearray(cartridge(bytes(4)))
         data[0x120:0x124] = "日本".encode("shift_jis")

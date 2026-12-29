@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reject unknown Nemesis code prefixes and recognize a correctly stored zero
+  cartridge checksum.
+
 - Check build and Z80 prebuild paths against project inputs, enforce schema
   constraints and match extracted assets to image regions.
 

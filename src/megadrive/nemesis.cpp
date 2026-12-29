@@ -181,7 +181,7 @@ std::vector<std::uint8_t> nemesisDecompress(const std::vector<std::uint8_t>& dat
                 }
             }
         } else {
-            reader.consume(1);
+            throw NemesisError("Nemesis stream contains an unknown code prefix");
         }
     }
 
