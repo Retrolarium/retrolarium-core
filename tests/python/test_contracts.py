@@ -296,6 +296,7 @@ def snes_project(root: Path) -> dict:
     header, the W65C816 program alone and no SPC700 copies."""
     rom = bytes((index * 7) & 0xFF for index in range(0x8000))
     rom_sha = digest(rom)
+    write(root, "generated/src/header.asm", b"; header")
     analysis_input = write(root / "analysis", "w65c816/input.sfc", rom)
     state = write(
         root / "analysis",
@@ -437,6 +438,21 @@ class MegaDriveContractTests(unittest.TestCase):
     def test_a_complete_project_validates(self) -> None:
         validate_disassembly_manifest(self.manifest, self.root)
 
+    def test_nonzero_rom_origin(self):
+        manifest = self.manifest
+        manifest["input"]["header"] = {"rom_start": 0x1000}
+        evidence = json.loads((self.root / "analysis/cross_cpu_evidence.json").read_text(encoding="utf-8"))
+        evidence["edges"][0]["source"].update(start=0x1300, end=0x1300)
+        manifest["cross_cpu_evidence"] = write(self.root, "analysis/cross_cpu_evidence.json", evidence)
+        validate_disassembly_manifest(manifest, self.root)
+
+    def test_independent_program_must_match_edge(self):
+        data = write(self.root / "analysis", "z80/input.bin", b"x")
+        analysis = json.loads((self.root / "analysis/analysis.json").read_text(encoding="utf-8"))
+        analysis["programs"][1]["analysis_input_sha256"] = data["sha256"]
+        self.manifest["analysis"].update(write(self.root, "analysis/analysis.json", analysis))
+        self.refused(self.manifest, "Z80 input differs")
+
     def test_a_bool_is_not_an_asset_size(self) -> None:
         manifest = copy.deepcopy(self.manifest)
         manifest["assets"]["items"][0]["size"] = True
@@ -483,6 +499,11 @@ class SnesContractTests(unittest.TestCase):
 
     def test_a_complete_project_validates(self) -> None:
         validate_disassembly_manifest(self.manifest, self.root)
+
+    def test_missing_header(self):
+        (self.root / "generated/src/header.asm").unlink()
+        with self.assertRaisesRegex(ContractError, "header unit"):
+            validate_disassembly_manifest(self.manifest, self.root)
 
     def test_inconsistent_sizes_or_a_bool_size_are_refused(self) -> None:
         for field, value in (("copier_header_size", 512), ("container_size", True), ("mapping", "exhirom")):

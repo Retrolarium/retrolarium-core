@@ -60,6 +60,9 @@ def _validate_build_runner(
     project_directory = artifact_path(root, build.get("project_directory"))
     fields = ("source", "linker_config", "object", "map") if recipe == "ca65-ld65-v1" else ("source", "object")
     paths = {field: artifact_path(project_directory, build.get(field)).resolve() for field in fields}
+    for field in ("source", "linker_config"):
+        if field in paths and not paths[field].is_file():
+            raise ContractError(f"build {field} does not exist")
     output = artifact_path(root, build.get("output"))
     try:
         output.relative_to(project_directory)
@@ -405,6 +408,19 @@ def validate_megadrive_disassembly_manifest(
                 {"path": program.get(field), "sha256": program.get(hash_field)},
                 f"analysis program {cpu_id} {field}",
             )
+        for key in (
+            "abstract_analysis",
+            "dispatch_tables",
+            "unused_code",
+            "unused_probe_facts",
+            "abstract_decoder_seeds",
+        ):
+            if key in program or key + "_sha256" in program:
+                _validate_hashed_file(
+                    analysis_root,
+                    {"path": program.get(key), "sha256": program.get(key + "_sha256")},
+                    f"analysis program {cpu_id} {key}",
+                )
         if space == "m68k":
             if program.get("analysis_input_sha256") != input_sha256:
                 raise ContractError("m68k analysis input differs from cartridge image")
@@ -454,6 +470,10 @@ def validate_megadrive_disassembly_manifest(
         if isinstance(value, dict) and value.get("address_space") == "m68k"
     )
     cartridge = artifact_path(analysis_root, m68k_program.get("analysis_input")).read_bytes()
+    origin = _mapping(input_record.get("header", {}), "input.header").get("rom_start", 0)
+    if not _integer(origin) or origin < 0 or len(cartridge) != input_size:
+        raise ContractError("invalid cartridge range")
+    fragments: dict[str, tuple[int, bytes]] = {}
     for index, value in enumerate(edges):
         edge = _mapping(value, f"cross_cpu_evidence.edges[{index}]")
         edge_id = edge.get("id")
@@ -490,10 +510,27 @@ def validate_megadrive_disassembly_manifest(
             {"path": edge.get("payload"), "sha256": edge.get("payload_sha256")},
             f"cross-CPU edge {edge_id} payload",
         ).read_bytes()
+        start -= origin
+        end -= origin
+        fragments[edge_id] = (target_start, payload)
         if start < 0 or end >= len(cartridge) or payload != cartridge[start : end + 1]:
             raise ContractError(f"cross-CPU edge {edge_id} payload is not its ROM slice")
     if derived_edges != edge_ids:
         raise ContractError("Z80 programs and cross-CPU evidence do not correspond")
+    for program in programs:
+        if program["address_space"] != "z80":
+            continue
+        ids = program["derived_from"]
+        parts = sorted(fragments[key] for key in ([ids] if isinstance(ids, str) else ids))
+        cursor = program.get("load_address", parts[0][0])
+        digest = hashlib.sha256()
+        for address, block in parts:
+            if not _integer(cursor) or address != cursor or address < 0 or address + len(block) > 0x10000:
+                raise ContractError("invalid Z80 fragment layout")
+            digest.update(block)
+            cursor += len(block)
+        if digest.hexdigest() != program["analysis_input_sha256"]:
+            raise ContractError("Z80 input differs from its copy fragments")
 
     _validate_megadrive_assets(manifest, root, input_size)
     source = _mapping(manifest.get("source"), "source")
@@ -632,6 +669,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     cpu_ids: set[str] = set()
     derived_edges: set[str] = set()
     main_payload: bytes | None = None
+    sound_inputs: dict[str, tuple[int, str]] = {}
     for index, value in enumerate(programs):
         program = _mapping(value, f"analysis.programs[{index}]")
         cpu_id = program.get("cpu_id")
@@ -679,6 +717,10 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
             edge = program.get("derived_from")
             if not isinstance(edge, str) or not edge:
                 raise ContractError(f"SPC700 program {cpu_id} has no derivation")
+            address = program.get("load_address")
+            if edge in sound_inputs or not _integer(address):
+                raise ContractError("invalid SPC700 derivation or load address")
+            sound_inputs[edge] = (address, program["analysis_input_sha256"])
             derived_edges.add(edge)
             if program.get("status") not in {"extracted", "analyzed"}:
                 raise ContractError(f"SPC700 program {cpu_id} has invalid status")
@@ -756,6 +798,12 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
             {"path": edge.get("payload"), "sha256": edge.get("payload_sha256")},
             f"SNES cross-CPU edge {edge_id} payload",
         ).read_bytes()
+        if (
+            target_start < 0
+            or target_end >= 0x10000
+            or sound_inputs.get(edge_id) != (target_start, edge["payload_sha256"])
+        ):
+            raise ContractError("SPC700 input differs from its copy edge")
         if payload != main_payload[physical_start : physical_end + 1]:
             raise ContractError(f"SNES cross-CPU edge {edge_id} payload is not its ROM slice")
         edge_ids.add(edge_id)
@@ -777,6 +825,8 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
         edge = item.get("derived_from")
         if not isinstance(edge, str):
             raise ContractError(f"SNES asset {index} has no derivation")
+        if edge in asset_derivations or edge not in sound_inputs or sound_inputs[edge][1] != item["sha256"]:
+            raise ContractError("SPC700 asset differs from the program")
         asset_derivations.add(edge)
     if asset_derivations != edge_ids:
         raise ContractError("SNES assets and cross-CPU evidence do not correspond")
@@ -784,6 +834,8 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     source = _mapping(manifest.get("source"), "source")
     if source.get("dialect") != "ca65" or source.get("whole_rom_fallback") is not False:
         raise ContractError("unsupported SNES source policy")
+    if not artifact_path(root, source.get("header_unit")).is_file():
+        raise ContractError("SNES header unit does not exist")
     units = source.get("units")
     if not isinstance(units, list) or not units:
         raise ContractError("SNES source.units must be a non-empty list")

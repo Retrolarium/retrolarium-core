@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Check declared build inputs and analysis artifacts, and match sound CPU
+  programs to their cartridge slices and load addresses.
+
 - Keep PowerShell encodings and line endings, isolate formatter errors and check
   Markdown extensions. Honour Git comment prefixes and preserve ref bytes and
   Unicode diagnostics across hooks.
