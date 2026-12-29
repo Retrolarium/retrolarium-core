@@ -95,6 +95,8 @@ def inspect_fds_side(image: bytes) -> FdsSide:
 
 def _selected_records(image: bytes, record_ids: Iterable[int]) -> tuple[FdsFileRecord, ...]:
     identifiers = tuple(record_ids)
+    if any(type(value) is not int or not 0 <= value <= 255 for value in identifiers):
+        raise FdsError("FDS record IDs must be integer bytes")
     if not identifiers or len(set(identifiers)) != len(identifiers):
         raise FdsError("FDS payload record IDs must be non-empty and unique")
     records = parse_fds_side(image)

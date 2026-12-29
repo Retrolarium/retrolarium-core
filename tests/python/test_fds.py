@@ -36,6 +36,15 @@ def side(files: list[tuple[int, bytes]], tail: bytes = b"") -> bytes:
 
 
 class FdsSideTests(unittest.TestCase):
+    def test_record_ids_are_integer_bytes(self):
+        from retrolarium_core.fds import replace_fds_payload
+
+        image = side([(1, b"x")])
+        for bad in (True, 1.0, -1, 256):
+            with self.assertRaises(FdsError):
+                replace_fds_payload(image, [bad], b"y")
+        self.assertEqual(parse_fds_side(image), parse_fds_side(replace_fds_payload(image, [1], b"y")))
+
     def test_declared_files_are_read(self) -> None:
         records = parse_fds_side(side([(7, b"abc"), (9, b"defg")]))
         self.assertEqual([(7, 3), (9, 4)], [(record.file_id, record.size) for record in records])

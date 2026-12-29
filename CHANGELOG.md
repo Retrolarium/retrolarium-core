@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Require integer FDS file IDs and document the order of Enigma base tile and
+  flip flag operations.
+
 - Keep analysis files out of build destinations and verify NES document roles,
   Z80 fragment order and SNES copier headers.
 

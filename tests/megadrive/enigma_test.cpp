@@ -187,6 +187,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Inline repeat, vertical flip, one zero index bit, terminator.
+    if (retrolarium::core::enigmaDecompress(fromHex("010100000000817f"), 0x1000) != fromHex("1000")) {
+        std::cerr << "FAIL: overlapping vertical flip flag\n";
+        ++failures;
+    }
     // Broken streams are refused: never decoded outside the code table,
     // for ever, or past the plane they could fill.
     for (const char* broken : {"0000000000000000", "2000000000008000000001fc0000"}) {

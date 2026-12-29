@@ -31,8 +31,9 @@ public:
 // Decodes an Enigma-compressed tilemap (Flicky's variant, see above) into
 // big-endian tile words.
 //
-// `baseTile` is added to every tile the stream produces, which is how the game
-// reuses one map against different VRAM layouts.
+// Header runs add baseTile to their initial word. Inline words first OR
+// the selected flip flags into baseTile, then add the encoded tile index.
+// A flip bit already set in the base therefore remains set.
 [[nodiscard]] std::vector<std::uint8_t> enigmaDecompress(const std::vector<std::uint8_t>& data, int baseTile = 0);
 
 // Encodes big-endian tile words back into an Enigma stream.
