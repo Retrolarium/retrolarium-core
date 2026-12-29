@@ -984,7 +984,7 @@ def validate_snes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, 
     if (
         build.get("id") != "retrolarium.project.build"
         or build.get("runner") not in {"docker", "retrolarium-kit"}
-        or build.get("argv") != ["make", "all"]
+        or build.get("argv") not in (["make", "all"], ["make", "-B", "all"])
         or not artifact_path(root, build.get("project_directory")).is_dir()
         or build.get("output") != verify.get("artifact")
         or build.get("output") != launch.get("artifact")

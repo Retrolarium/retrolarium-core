@@ -512,6 +512,10 @@ class SnesContractTests(unittest.TestCase):
     def test_a_complete_project_validates(self) -> None:
         validate_disassembly_manifest(self.manifest, self.root)
 
+    def test_forced_rebuild_keeps_the_same_project_contract(self):
+        self.manifest["operations"]["build"]["argv"] = ["make", "-B", "all"]
+        validate_disassembly_manifest(self.manifest, self.root)
+
     def test_missing_header(self):
         (self.root / "generated/src/header.asm").unlink()
         with self.assertRaisesRegex(ContractError, "header unit"):
