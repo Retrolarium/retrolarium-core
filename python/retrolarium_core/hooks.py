@@ -83,7 +83,7 @@ def script(hook: str, environment: dict[str, str] | None = None) -> str:
 {MARKER}: reinstall with python -m retrolarium_core.hooks install
 if [ ! -x {python} ] && [ ! -f {python} ]; then
     echo "RETROLARIUM HOOKS NOT RUN: "{python}" is gone; reinstall them" >&2
-    exit 0
+    exit {1 if hook == "pre-push" else 0}
 fi
 {exports}PYTHONPATH={core}"${{PYTHONPATH:+{separator}$PYTHONPATH}}" exec {python} -m retrolarium_core.hooks run {hook} "$@"
 """

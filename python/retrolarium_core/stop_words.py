@@ -111,11 +111,7 @@ class StopWords:
     def find_bytes(self, data: bytes) -> list[str]:
         found: set[str] = set()
         for encoding in ("utf-8", "utf-16", "cp1251"):
-            try:
-                text = data.decode(encoding)
-            except UnicodeDecodeError:
-                continue
-            found.update(self.find(text))
+            found.update(self.find(data.decode(encoding, errors="replace")))
         # A binary (an executable with a path in it, an image's metadata)
         # decodes as none of those; byte for byte it still shows its ASCII.
         found.update(self.find(data.decode("latin-1")))
@@ -381,7 +377,13 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
 
 def check_history(repo: Path, words: StopWords, every_ref: bool = False) -> tuple[list[str], int, int]:
     """Problems in everything reachable from the branches and tags."""
-    return check_objects(repo, ["--all"] if every_ref else ["--branches", "--tags"], words)
+    problems, commits, blobs = check_objects(repo, ["--all"] if every_ref else ["--branches", "--tags"], words)
+    patterns = [] if every_ref else ["refs/heads", "refs/tags"]
+    names = _git(repo, "for-each-ref", "--format=%(refname)", *patterns)
+    for name in names.decode("utf-8", errors="surrogateescape").split("\n"):
+        if found := words.find(name):
+            problems.append(f"ref {name}: {', '.join(found)}")
+    return problems, commits, blobs
 
 
 def read_push_input() -> str:
@@ -396,18 +398,30 @@ def check_push(repo: Path, remote: str, updates: str, words: StopWords) -> tuple
     `<local ref> <local sha> <remote ref> <remote sha>`."""
     sending = []
     exclude = []
+    problems = []
     for line in updates.split("\n"):
         # Git uses ASCII separators. Unicode spaces can be part of a ref.
-        parts = line.removesuffix("\r").split(" ")
-        if len(parts) != 4 or parts[1] in _ZERO_IDS:
+        if not line:
             continue
+        parts = line.removesuffix("\r").rsplit(" ", 3)
+        if (
+            len(parts) != 4
+            or not all(parts)
+            or not all(re.fullmatch(r"[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?", oid) for oid in parts[1::2])
+        ):
+            raise GitObjectError("malformed pre-push update")
+        if parts[1] in _ZERO_IDS:
+            continue
+        if found := words.find(parts[2]):
+            problems.append(f"ref {parts[2]}: {', '.join(found)}")
         sending.append(parts[1])
         if parts[3] not in _ZERO_IDS and _exists(repo, parts[3]):
             exclude.append(parts[3])
     if not sending:
         return [], 0, 0
     remotes = [f"--remotes={remote}"] if _is_remote(repo, remote) else []
-    return check_objects(repo, [*sending, "--not", *exclude, *remotes], words)
+    objects, commits, blobs = check_objects(repo, [*sending, "--not", *exclude, *remotes], words)
+    return problems + objects, commits, blobs
 
 
 def _exists(repo: Path, sha: str) -> bool:

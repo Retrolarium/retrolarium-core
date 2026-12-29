@@ -237,6 +237,8 @@ def check_names(root: Path, guard: Guard | None = None) -> list[Finding]:
     guard = guard or Guard.load()
     findings: list[Finding] = []
     for relative in tracked_files(root):
+        for phrase in guard.matches(relative):
+            findings.append(Finding(relative, 0, f"in-game name '{phrase}' in the path"))
         if not _is_text(relative) or Path(relative).name == GUARD_FILE.name:
             continue
         text = _read(root, relative)
@@ -244,8 +246,6 @@ def check_names(root: Path, guard: Guard | None = None) -> list[Finding]:
             continue
         for number, phrase in guard.matches_text(text):
             findings.append(Finding(relative, number, f"in-game name '{phrase}'"))
-        for phrase in guard.matches(relative):
-            findings.append(Finding(relative, 0, f"in-game name '{phrase}' in the path"))
     return findings
 
 

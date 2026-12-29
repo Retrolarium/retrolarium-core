@@ -1,5 +1,6 @@
 # Build output
 build/
+/build-fuzz/
 # A bundled rlcore, put there by a release build
 /python/retrolarium_core/_core/
 

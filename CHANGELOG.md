@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Check published ref names and all tracked paths, retain decodable text and
+  report incomplete pre-push checks.
+
 - Reject unknown Nemesis code prefixes and recognize a correctly stored zero
   cartridge checksum.
 
