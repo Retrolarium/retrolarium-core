@@ -98,6 +98,8 @@ def install(repo: Path, force: bool = False, environment: dict[str, str] | None 
         path = folder / hook
         if path.exists() and MARKER not in path.read_text(encoding="utf-8", errors="replace") and not force:
             raise SystemExit(f"{path} is not ours; move it away or pass --force")
+    for hook in HOOKS:
+        path = folder / hook
         path.write_text(script(hook, environment), encoding="utf-8", newline="\n")
         path.chmod(0o755)
         written.append(path)

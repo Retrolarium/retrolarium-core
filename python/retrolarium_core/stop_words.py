@@ -57,7 +57,7 @@ ENVIRONMENT = "RETROLARIUM_STOPWORDS"
 SECTIONS = ("en", "ru", "allow")
 NOT_PERFORMED = "STOP-WORD CHECK NOT PERFORMED"
 _SEPARATORS = "_- "
-_ZERO = "0" * 40
+_ZERO_IDS = {"0" * 40, "0" * 64}
 
 
 class GitObjectError(RuntimeError):
@@ -227,15 +227,17 @@ def _batch(repo: Path, names: list[str]):
         process.wait()
 
 
-def _tree_names(body: bytes) -> list[tuple[str, str]]:
+def _tree_names(body: bytes, width: int) -> list[tuple[str, str]]:
     """(name, object) of each entry of a tree object."""
     entries = []
     position = 0
     while position < len(body):
         space = body.index(b" ", position)
         nul = body.index(b"\0", space)
-        entries.append((body[space + 1 : nul].decode("utf-8", "surrogateescape"), body[nul + 1 : nul + 21].hex()))
-        position = nul + 21
+        entries.append(
+            (body[space + 1 : nul].decode("utf-8", "surrogateescape"), body[nul + 1 : nul + 1 + width].hex())
+        )
+        position = nul + 1 + width
     return entries
 
 
@@ -251,7 +253,8 @@ def check_tree(root: Path, words: StopWords) -> list[str]:
         if found:
             problems.append(f"path {relative}: {', '.join(found)}")
         try:
-            data = (root / relative).read_bytes()
+            path = root / relative
+            data = os.fsencode(os.readlink(path)) if path.is_symlink() else path.read_bytes()
         except OSError:
             continue
         found = words.find_bytes(data)
@@ -263,7 +266,7 @@ def check_tree(root: Path, words: StopWords) -> list[str]:
 def check_staged(repo: Path, words: StopWords) -> list[str]:
     """Problems in what the next commit holds: the added and changed files,
     their staged contents and their paths."""
-    listed = _git(repo, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--no-renames")
+    listed = _git(repo, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT", "--no-renames")
     paths = [raw.decode("utf-8", "surrogateescape") for raw in listed.split(b"\0") if raw]
     problems = []
     for path in paths:
@@ -304,14 +307,25 @@ def _comment_prefix(repo: Path, text: str) -> str:
 
 
 def check_message(repo: Path, message: Path, words: StopWords) -> list[str]:
-    """Problems in a commit message (comment lines aside) and in the author
+    """Problems in a commit message after Git cleanup and in the author
     and committer identities the commit will carry."""
     text = message.read_text(encoding="utf-8", errors="replace")
-    # The patch appended by git commit --verbose is outside the message.
+    try:
+        mode = _git(repo, "config", "--get", "commit.cleanup").decode().strip().lower()
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        mode = "default"
+    # Git sets GIT_EDITOR=: for noninteractive commits, including -m and -F.
+    editing = os.environ.get("GIT_EDITOR") != ":"
+    strip = mode == "strip" or (mode == "default" and editing)
     prefix = _comment_prefix(repo, text)
-    text = re.split(r"(?m)^" + re.escape(prefix) + r" -+ >8 -+\s*$", text, maxsplit=1)[0]
+    if editing and (strip or mode == "scissors"):
+        text = re.split(r"(?m)^" + re.escape(prefix) + r" -+ >8 -+\s*$", text, maxsplit=1)[0]
+    if strip:
+        text = "\n".join(line for line in text.split("\n") if not line.startswith(prefix))
     problems = []
-    found = words.find("\n".join(line for line in text.splitlines() if not line.startswith(prefix)))
+    found = words.find(text)
     if found:
         problems.append(f"commit message: {', '.join(found)}")
     for variable in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
@@ -327,7 +341,9 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
     commit and tag messages with their identities, paths, blob contents. Also
     how many commits and blobs were read."""
     paths: dict[str, set[str]] = {}
-    for line in _git(repo, "rev-list", "--objects", *revisions).decode("utf-8", "surrogateescape").splitlines():
+    for line in _git(repo, "rev-list", "--objects", *revisions).decode("utf-8", "surrogateescape").split("\n"):
+        if not line:
+            continue
         sha, _, path = line.partition(" ")
         names = paths.setdefault(sha, set())
         if path:
@@ -343,7 +359,7 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
         if kind == "tree":
             # rev-list names each object once: a blob under two names (a
             # copy, a rename) shows the second only in its tree.
-            for name, entry in _tree_names(body):
+            for name, entry in _tree_names(body, len(sha) // 2):
                 if name not in checked:
                     checked.add(name)
                     found = words.find(name)
@@ -383,10 +399,10 @@ def check_push(repo: Path, remote: str, updates: str, words: StopWords) -> tuple
     for line in updates.split("\n"):
         # Git uses ASCII separators. Unicode spaces can be part of a ref.
         parts = line.removesuffix("\r").split(" ")
-        if len(parts) != 4 or parts[1] == _ZERO:
+        if len(parts) != 4 or parts[1] in _ZERO_IDS:
             continue
         sending.append(parts[1])
-        if parts[3] != _ZERO and _exists(repo, parts[3]):
+        if parts[3] not in _ZERO_IDS and _exists(repo, parts[3]):
             exclude.append(parts[3])
     if not sending:
         return [], 0, 0

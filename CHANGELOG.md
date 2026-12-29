@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preflight hook installation, respect Git message cleanup and object ID widths,
+  report failed file listings and reset the native sanitizer option on
+  reconfiguration.
+
 - Check declared build inputs and analysis artifacts, and match sound CPU
   programs to their cartridge slices and load addresses.
 

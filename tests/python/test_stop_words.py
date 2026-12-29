@@ -169,6 +169,15 @@ class RepositoryTests(unittest.TestCase):
                 problems = stop_words.check_message(root, message, WORDS)
             self.assertEqual(["author_ident: examplecorp", "commit message: примерн"], sorted(problems))
 
+    def test_message_keeps_noninteractive_comment_lines(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"GIT_EDITOR": ":"}):
+            root = repository(folder)
+            message = root / "message"
+            message.write_text("Title\n# examplecorp\n", encoding="utf-8")
+            self.assertIn("commit message: examplecorp", stop_words.check_message(root, message, WORDS))
+            git(root, "config", "commit.cleanup", "strip")
+            self.assertEqual(stop_words.check_message(root, message, WORDS), [])
+
     def test_verbose_patch_follows_git_comment_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = repository(folder)
@@ -209,6 +218,10 @@ class RepositoryTests(unittest.TestCase):
             (root / "a\nb.txt").write_text("clean\n", encoding="utf-8")
             (root / "z.txt").write_text("from examplecorp\n", encoding="utf-8")
             git(root, "add", ".")
+            if stop_words._git_version() < (2, 42):
+                with self.assertRaisesRegex(stop_words.GitObjectError, "line break"):
+                    stop_words.check_staged(root, WORDS)
+                return
             self.assertEqual(["z.txt: examplecorp"], stop_words.check_staged(root, WORDS))
             git(root, "commit", "-q", "-m", "two files")
             problems, _, blobs = stop_words.check_history(root, WORDS)

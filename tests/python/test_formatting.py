@@ -62,6 +62,10 @@ class FilesForTests(unittest.TestCase):
 
 
 class FormatterFailureTests(unittest.TestCase):
+    def test_git_failure_is_reported(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertNotEqual(formatting.run(Path(work) / "missing", check=True), 0)
+
     def test_prettier_requires_a_list_for_exit_one(self) -> None:
         failed = subprocess.CompletedProcess([], 1, "", "Node failed")
         with mock.patch.object(formatting, "_call", return_value=failed):

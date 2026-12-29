@@ -63,10 +63,10 @@ class Language:
 
 
 def _git_files(repo: Path) -> list[str]:
-    """The files Git tracks; none outside a Git checkout."""
+    """List tracked files or report why Git could not enumerate them."""
     listed = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True)
     if listed.returncode:
-        return []
+        raise OSError(listed.stderr.decode("utf-8", "replace").strip() or "git ls-files failed")
     return [os.fsdecode(raw) for raw in listed.stdout.split(b"\0") if raw]
 
 
@@ -512,7 +512,10 @@ def results(repo: Path, check: bool = False, *, exclude: tuple[str, ...] = ()) -
     """Format the repository (with check, only find what would change), one
     result a language that has files."""
     repo = repo.resolve()
-    tracked = _git_files(repo)
+    try:
+        tracked = _git_files(repo)
+    except OSError as exc:
+        return [Result("Git", 0, error=str(exc))]
     found = []
     for language in LANGUAGES:
         if language.name in exclude:

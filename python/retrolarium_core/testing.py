@@ -158,8 +158,7 @@ def _native(root: Path, kind: str, args: argparse.Namespace, environment: dict[s
             configure.extend(
                 ["-DBUILD_TESTING=ON", "-DRETROLARIUM_CORE_BUILD_TESTS=ON", "-DRETROLARIUM_CORE_BUILD_CLI=ON"]
             )
-        if args.sanitize:
-            configure.append("-DRETROLARIUM_SANITIZE=ON")
+            configure.append("-DRETROLARIUM_SANITIZE=" + ("ON" if args.sanitize else "OFF"))
         if args.qt_prefix is not None:
             configure.append(f"-DCMAKE_PREFIX_PATH={args.qt_prefix.resolve()}")
         configure.extend(args.cmake_arg)
