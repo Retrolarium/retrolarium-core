@@ -286,6 +286,17 @@ class ContractTests(unittest.TestCase):
 
             yield manifest, root
 
+    def test_nes_bank_list_covers_every_projection_once(self):
+        with self.nes_manifest() as (manifest, root):
+            bank = manifest["backend"]["banks"][0]
+            coordinates = dict(bank=0, physical_start=0, physical_end=32767, cpu_start=32768)
+            bank.update(coordinates)
+            manifest["input"]["projections"] = [dict(coordinates, region="prg", canonical=True)]
+            validate_disassembly_manifest(manifest, root)
+            manifest["backend"]["banks"].append(dict(bank))
+            with self.assertRaisesRegex(ContractError, "canonical PRG"):
+                validate_disassembly_manifest(manifest, root)
+
     def test_nes_reports_belong_to_the_selected_revision(self):
         with self.nes_manifest() as (manifest, root):
             # Legacy, version-one reports have no input_sha256.

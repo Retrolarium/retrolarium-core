@@ -197,6 +197,18 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
     banks = backend.get("banks")
     if not isinstance(banks, list) or not banks:
         raise ContractError("backend.banks must be a non-empty list")
+    projections = input_record.get("projections", [])
+    canonical = [p for p in projections if p.get("region") == "prg" and p.get("canonical")]
+    if canonical:
+        fields = ("bank", "physical_start", "physical_end", "cpu_start")
+        expected = [tuple(p.get(k) for k in fields) for p in canonical]
+        actual = [tuple(b.get(k) for k in fields) for b in banks]
+        if (
+            any(not all(_integer(v) for v in row) for row in actual)
+            or set(expected) != set(actual)
+            or len(expected) != len(actual)
+        ):
+            raise ContractError("backend.banks does not cover canonical PRG projections")
     for index, value in enumerate(banks):
         bank = _mapping(value, f"backend.banks[{index}]")
         check_file(
