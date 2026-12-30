@@ -84,6 +84,22 @@ class PortableRunnerTests(unittest.TestCase):
                 testing._native(self.root, "studio", args, self.environment)
             self.assertEqual(run.call_args.args[1:3], (binary, manifest))
 
+    def test_default_and_native_runs_include_the_built_core_bridge(self):
+        from argparse import Namespace
+
+        tool = self.root / ("rlcore.exe" if os.name == "nt" else "rlcore")
+        tool.touch()
+        for suite in ("all", "native"):
+            args = Namespace(bin=self.root, config="Release", timeout=10, game_sources=None, suite=suite)
+            with (
+                patch.object(testing, "native_tests", return_value=0),
+                patch.object(testing, "python_tests", return_value=0) as bridge,
+            ):
+                self.assertEqual(testing._native(self.root, "core", args, self.environment), 0)
+            self.assertEqual(bridge.call_count, 1)
+            self.assertTrue(bridge.call_args.kwargs["integration"])
+            self.assertEqual(self.environment["RETROLARIUM_CORE"], str(tool))
+
     def test_native_exit_codes_fixture_paths_and_skips_have_separate_results(self) -> None:
         success = self.case(
             "success", "import pathlib,sys\nassert pathlib.Path(sys.argv[1]).read_text() == 'fixture'\n"
@@ -95,11 +111,12 @@ class PortableRunnerTests(unittest.TestCase):
         missing = {"name": "no game", "program": sys.executable, "arguments": ["games:missing.json"]}
         code, output = self.run_cases([success, expected, skip, missing])
         self.assertEqual(0, code)
-        self.assertIn("2 passed, 2 skipped, 0 failed", output)
+        self.assertIn("2 passed, 1 skipped, 0 failed", output)
+        self.assertIn("1 external game tests not selected", output)
 
     def test_native_timeout_and_missing_program_are_failures(self) -> None:
         timeout = self.case("timeout", "import time\ntime.sleep(10)\n", expected_exit=1)
-        missing = {"name": "absent", "program": "no-such-test", "arguments": ["games:missing.json"]}
+        missing = {"name": "absent", "program": "no-such-test", "arguments": []}
         code, output = self.run_cases([timeout, missing], timeout=0.05)
         self.assertEqual(1, code)
         self.assertIn("0 passed, 0 skipped, 2 failed", output)

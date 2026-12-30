@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Select external-data and tool integrations explicitly, reject incomplete
+  requested runs, and keep regular tests independent of neighbouring checkouts.
+
 - Use short sibling temporary names for codec output and support extended
   Windows paths without growing the destination basename.
 

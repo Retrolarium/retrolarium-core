@@ -1,0 +1,14 @@
+{
+  "schema": "retrolarium.test-integrations",
+  "schema_version": 1,
+  "groups": {
+    "core-cli": {
+      "description": "Built rlcore selected with RETROLARIUM_CORE or the native suite.",
+      "tests": ["test_core_tool.CoreToolRoundTripTest.*"]
+    },
+    "repository-guards": {
+      "description": "GitHub-only repository/history guards with explicit STOPWORDS_LIST or RETROLARIUM_STOPWORDS.",
+      "tests": ["test_stop_words.ThisRepositoryTests.*"]
+    }
+  }
+}

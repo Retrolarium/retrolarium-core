@@ -34,30 +34,89 @@ def _command(command: list[str], *, root: Path, environment: dict[str, str], tim
 
 
 def python_tests(
-    root: Path, start: str, environment: dict[str, str], pattern: str = "test*.py", match: str = ""
+    root: Path,
+    start: str,
+    environment: dict[str, str],
+    pattern: str = "test*.py",
+    match: str = "",
+    *,
+    integration: bool = False,
+    groups: tuple[str, ...] = (),
 ) -> int:
     # -I ignores installed user packages and ambient PYTHONPATH. The worker
     # explicitly selects these checkouts, including the exact Core running it.
     return _command(
-        [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--worker", str(root), start, pattern, match],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(Path(__file__).resolve()),
+            "--worker",
+            str(root),
+            start,
+            pattern,
+            match,
+            json.dumps({"integration": integration, "groups": groups}),
+        ],
         root=root,
         environment=environment,
     )
 
 
 def _python_worker(arguments: list[str]) -> int:
-    root, start, pattern, match = arguments
+    sys.path.insert(0, str(CORE_PYTHON))
+    from retrolarium_core.test_selection import (
+        SelectionLoader,
+        incomplete_integrations,
+        load_integrations,
+        select_tests,
+        validate_patterns,
+    )
+
+    root, start, pattern, match, *options = arguments
+    selection = json.loads(options[0]) if options else {}
+    integration = selection.get("integration", False)
+    requested = tuple(selection.get("groups", ()))
     repository = Path(root)
     sys.path[:0] = [str(repository / "tests"), str(repository / "src"), str(CORE_PYTHON)]
     os.chdir(repository)
-    loader = unittest.TestLoader()
-    if match:
-        loader.testNamePatterns = [f"*{match}*"]
-    suite = loader.discover(str(repository / start), pattern=pattern)
-    if suite.countTestCases() == 0:
-        print("FAIL: no Python tests discovered", file=sys.stderr)
+    if not integration:
+        # Ambient game data must never change which regular tests execute.
+        for name in ("RETROLARIUM_GAME_SOURCES", "RETROLARIUM_REQUIRE_GAMES", "RETROLARIUM_CASTLE_PHYSICS_ROMS"):
+            os.environ.pop(name, None)
+    try:
+        groups = load_integrations(repository)
+        validate_patterns(repository, start, groups)
+        unknown = set(requested) - groups.keys()
+        if unknown:
+            raise ValueError("unknown integration groups: " + ", ".join(sorted(unknown)))
+        loader = SelectionLoader(groups, integration, requested)
+        if match:
+            loader.testNamePatterns = [f"*{match}*"]
+        suite = loader.discover(str(repository / start), pattern=pattern)
+        suite, deselected = select_tests(suite, groups, integration, requested)
+    except (OSError, ValueError, SyntaxError) as error:
+        print(f"FAIL: test selection: {error}", file=sys.stderr)
         return 1
-    return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
+    print(
+        f"Python {'integration' if integration else 'unit'} tests: "
+        f"{suite.countTestCases()} selected, {deselected} cases and "
+        f"{loader.external_modules} modules not selected",
+        flush=True,
+    )
+    if suite.countTestCases() == 0:
+        print("FAIL: no Python tests discovered for the requested selection", file=sys.stderr)
+        return 1
+    if integration:
+        with stopword_environment():
+            result = unittest.TextTestRunner(verbosity=1).run(suite)
+    else:
+        result = unittest.TextTestRunner(verbosity=1).run(suite)
+    missing = incomplete_integrations(result, groups, requested) if integration else []
+    for reason in missing:
+        print(f"INCOMPLETE integration: {reason}", file=sys.stderr)
+    all_skipped = integration and result.testsRun == len(result.skipped)
+    return int(not result.wasSuccessful() or bool(missing) or all_skipped)
 
 
 def game_sources(root: Path, given: Path | None, environment: dict[str, str]) -> Path:
@@ -65,10 +124,6 @@ def game_sources(root: Path, given: Path | None, environment: dict[str, str]) ->
         return given.resolve()
     if environment.get("RETROLARIUM_GAME_SOURCES"):
         return Path(environment["RETROLARIUM_GAME_SOURCES"]).expanduser().resolve()
-    for parent in root.parents:
-        candidate = parent / "retrolariumlab"
-        if candidate.is_dir():
-            return candidate
     return root / "game-repositories-not-found"
 
 
@@ -81,6 +136,7 @@ def native_tests(
     timeout: float,
     *,
     legacy_paths: bool = False,
+    external_games: bool = False,
 ) -> int:
     try:
         cases = json.loads(manifest.read_text(encoding="utf-8"))
@@ -89,9 +145,14 @@ def native_tests(
     except (OSError, ValueError) as error:
         print(f"FAIL: cannot read native tests from {manifest}: {error}", file=sys.stderr)
         return 1
-    passed = skipped = failed = 0
+    passed = skipped = failed = deferred = game_cases = 0
     for case in cases:
         try:
+            game_case = any(isinstance(item, str) and item.startswith("games:") for item in case["arguments"])
+            game_cases += int(game_case)
+            if game_case and not external_games:
+                deferred += 1
+                continue
             name, program = case["name"], binary / case["program"]
             if not isinstance(name, str) or not isinstance(case["arguments"], list):
                 raise ValueError("invalid name or arguments")
@@ -124,13 +185,17 @@ def native_tests(
             if not program.is_file():
                 raise ValueError(f"missing test program: {program}")
             if missing:
-                print(f"SKIP: no game fixture {missing[0]}", flush=True)
-                skipped += 1
+                print(f"FAIL: no game fixture {missing[0]}", flush=True)
+                failed += 1
                 continue
             code = _command([str(program), *arguments], root=root, environment=environment, timeout=timeout)
             if code == 77:
-                print("SKIP: test returned 77", flush=True)
-                skipped += 1
+                if game_case:
+                    print("FAIL: requested game integration returned 77", flush=True)
+                    failed += 1
+                else:
+                    print("SKIP: test returned 77", flush=True)
+                    skipped += 1
             elif code == expected:
                 passed += 1
             else:
@@ -139,7 +204,17 @@ def native_tests(
         except (KeyError, TypeError, ValueError) as error:
             print(f"FAIL: invalid native test: {error}", file=sys.stderr)
             failed += 1
-    print(f"Native tests: {passed} passed, {skipped} skipped, {failed} failed", flush=True)
+    print(
+        f"Native tests: {passed} passed, {skipped} skipped, {failed} failed; "
+        f"{deferred} external game tests not selected",
+        flush=True,
+    )
+    if external_games and game_cases == 0:
+        print("FAIL: this manifest has no game integrations; configure them before the requested run", file=sys.stderr)
+        return 1
+    if passed + skipped + failed == 0:
+        print("FAIL: no native tests selected", file=sys.stderr)
+        return 1
     return int(failed != 0)
 
 
@@ -159,6 +234,11 @@ def _native(root: Path, kind: str, args: argparse.Namespace, environment: dict[s
                 ["-DBUILD_TESTING=ON", "-DRETROLARIUM_CORE_BUILD_TESTS=ON", "-DRETROLARIUM_CORE_BUILD_CLI=ON"]
             )
             configure.append("-DRETROLARIUM_SANITIZE=" + ("ON" if args.sanitize else "OFF"))
+        if kind == "studio":
+            external = args.game_sources is not None
+            configure.append("-DRETROLARIUM_GAME_TESTS=" + ("ON" if external else "OFF"))
+            if external:
+                configure.append(f"-DRETROLARIUM_GAME_SOURCES={args.game_sources.resolve()}")
         if args.qt_prefix is not None:
             configure.append(f"-DCMAKE_PREFIX_PATH={args.qt_prefix.resolve()}")
         configure.extend(args.cmake_arg)
@@ -183,17 +263,21 @@ def _native(root: Path, kind: str, args: argparse.Namespace, environment: dict[s
             binary = build / args.config if (build / args.config).is_dir() else build
             manifest = build / "tests.json"
     games = game_sources(root, args.game_sources, environment)
-    code = native_tests(root, binary, manifest, games, environment, args.timeout, legacy_paths=kind == "studio")
+    external = args.game_sources is not None
+    code = native_tests(
+        root, binary, manifest, games, environment, args.timeout, legacy_paths=kind == "studio", external_games=external
+    )
     if kind == "core" and code == 0:
         tool = binary / ("rlcore.exe" if os.name == "nt" else "rlcore")
         if not tool.is_file():
             print(f"FAIL: Python bridge needs {tool}", file=sys.stderr)
             return 1
         environment["RETROLARIUM_CORE"] = str(tool)
-        # This class contains only real codec round trips. With the explicit
-        # tool they run, rather than silently skipping because PATH lacks it.
-        if args.suite == "native":
-            code = python_tests(root, "tests/python", environment, "test_core_tool.py", "CoreToolRoundTripTest")
+        # Both the default and native-only runs supply the freshly built tool
+        # explicitly rather than depending on PATH or skipping bridge coverage.
+        code = python_tests(
+            root, "tests/python", environment, "test_core_tool.py", "CoreToolRoundTripTest", integration=True
+        )
     return code
 
 
@@ -240,13 +324,14 @@ def checks(root: Path, names: bool, history: bool, formatting: bool) -> int:
 
 def main(root: Path, *, start: str = "tests", native: str | None = None, names: bool = False) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("all", "python", "native", "checks"), default="all")
+    parser.add_argument("--suite", choices=("all", "python", "native", "integration", "checks"), default="all")
     parser.add_argument("--bin", type=Path, help="run an existing installed native test suite without building")
     parser.add_argument("--build-dir", type=Path, help="CMake build directory (default: build/tests)")
     parser.add_argument("--config", default="Release")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=float, default=300, help="seconds per native test")
-    parser.add_argument("--game-sources", type=Path)
+    parser.add_argument("--game-sources", type=Path, help="explicit game inputs for integrations/native game tests")
+    parser.add_argument("--group", action="append", default=[], help="integration group; repeat to select several")
     parser.add_argument("--qt-prefix", type=Path, help="Qt installation for a native Studio build")
     parser.add_argument("--cmake-arg", action="append", default=[], help="extra CMake argument; use --cmake-arg=-D...")
     parser.add_argument("--sanitize", action="store_true", help="Core ASan/UBSan with GCC or Clang")
@@ -254,6 +339,10 @@ def main(root: Path, *, start: str = "tests", native: str | None = None, names: 
     parser.add_argument("--history", action="store_true", help="include historical objects in repository guards")
     parser.add_argument("--format", action="store_true", help="also check formatting")
     args = parser.parse_args()
+    if args.group and args.suite != "integration":
+        parser.error("--group requires --suite integration")
+    if args.game_sources is not None and args.suite not in ("integration", "native"):
+        parser.error("--game-sources requires an integration or native run")
     if args.jobs < 1 or args.timeout <= 0:
         parser.error("jobs and timeout must be positive")
     if args.bin is not None and (native is None or args.suite not in ("all", "native")):
@@ -282,14 +371,17 @@ def main(root: Path, *, start: str = "tests", native: str | None = None, names: 
     failed = False
     if args.suite in ("all", "native") and native is not None:
         failed |= _native(root, native, args, environment) != 0
-    if args.suite in ("all", "python"):
-        failed |= python_tests(root, start, environment) != 0
+    if args.suite in ("all", "python", "integration"):
+        failed |= (
+            python_tests(root, start, environment, integration=args.suite == "integration", groups=tuple(args.group))
+            != 0
+        )
     if args.suite == "checks" or args.checks or args.history or args.format:
         failed |= checks(root, names, args.history, args.format) != 0
     return int(failed)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] != ["--worker"] or len(sys.argv) != 6:
+    if sys.argv[1:2] != ["--worker"] or len(sys.argv) not in (6, 7):
         raise SystemExit("Run the repository's tools/test.py entrypoint.")
     raise SystemExit(_python_worker(sys.argv[2:]))
