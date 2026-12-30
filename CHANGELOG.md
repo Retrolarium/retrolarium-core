@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use short sibling temporary names for codec output and support extended
+  Windows paths without growing the destination basename.
+
 - Resolve the repository root before formatting from a subdirectory.
 
 - Match allowed Unicode phrases across byte encodings, check whole history

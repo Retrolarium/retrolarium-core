@@ -196,6 +196,17 @@ class LookupOrderTest(unittest.TestCase):
 
 @unittest.skipIf(available() is None, "rlcore has not been built")
 class CoreToolRoundTripTest(unittest.TestCase):
+    def test_long_output_basename_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plain = root / "plain.bin"
+            plain.write_bytes(b"\x00\x01\x00\x02" * 16)
+            packed = root / ("p" * 236 + ".eni")
+            restored = root / ("r" * 236 + ".bin")
+            core_tool.enigma_compress(plain, packed)
+            core_tool.enigma_decompress(packed, restored)
+            self.assertEqual(restored.read_bytes(), plain.read_bytes())
+
     def test_redundant_nemesis_reference_table_has_bounded_validation_cost(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -72,6 +72,16 @@ std::wstring widePath(const std::string& utf8) {
     if (size > 1) {
         MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &wide[0], size);
     }
+    if (wide.compare(0, 4, L"\\\\?\\") != 0) {
+        const DWORD needed = GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr);
+        std::wstring absolute(needed, L'\0');
+        const DWORD length = needed ? GetFullPathNameW(wide.c_str(), needed, &absolute[0], nullptr) : 0;
+        if (length > 0 && length < needed) {
+            absolute.resize(length);
+            if (absolute.size() < MAX_PATH) return wide;
+            wide = absolute.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + absolute.substr(2) : L"\\\\?\\" + absolute;
+        }
+    }
     return wide;
 }
 
@@ -145,7 +155,16 @@ std::vector<std::uint8_t> readFile(const std::string& path) {
 // half way) is writing: the process and a clock reading.
 std::string temporaryName(const std::string& path) {
     const auto ticks = std::chrono::high_resolution_clock::now().time_since_epoch().count();
-    return path + ".rlcore-" + std::to_string(processId()) + "-" +
+#ifdef _WIN32
+    const std::size_t slash = path.find_last_of("/\\");
+#else
+    const std::size_t slash = path.find_last_of('/');
+#endif
+    std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+#ifdef _WIN32
+    if (slash == std::string::npos && path.size() >= 2 && path[1] == ':') folder = path.substr(0, 2);
+#endif
+    return folder + ".rlcore-" + std::to_string(processId()) + "-" +
            std::to_string(static_cast<unsigned long long>(ticks)) + ".tmp";
 }
 
