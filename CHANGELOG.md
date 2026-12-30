@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Check complete canonical NES bank coverage.
+
+- Preserve allowed Unicode phrases and full paths in history checks. Leave
+  symlink targets untouched during formatting and honor Markdown line endings.
+
 - Check NES instruction, symbol and pointer reports against the project input
   when the reports declare a source hash.
 

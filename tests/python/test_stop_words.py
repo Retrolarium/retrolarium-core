@@ -64,6 +64,14 @@ def standalone(root: Path) -> bool:
     return result.returncode == 0 and Path(result.stdout.strip()).resolve() == root.resolve()
 
 
+class AllowedPhraseTests(unittest.TestCase):
+    def test_allowed_unicode_phrase_survives_alternate_decodings(self):
+        words = StopWords(("example_corp",), ("проект ExampleCorp",))
+        for encoding in ("utf-8", "cp1251", "utf-16"):
+            self.assertEqual([], words.find_bytes("проект ExampleCorp".encode(encoding)))
+        self.assertEqual(["examplecorp"], words.find_bytes("other ExampleCorp".encode()))
+
+
 class MatchingTests(unittest.TestCase):
     def test_case_and_separators_do_not_matter(self) -> None:
         self.assertEqual(["example_corp"], WORDS.find("at D:\\Work\\EXAMPLE_CORP\\tools"))

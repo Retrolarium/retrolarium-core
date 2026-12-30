@@ -97,7 +97,7 @@ def files_for(repo: Path, patterns: tuple[str, ...], tracked: list[str] | None =
             continue
         if any(fnmatch.fnmatch(name, pattern) for pattern in ignored):
             continue
-        if (repo / name).is_file():
+        if not (repo / name).is_symlink() and (repo / name).is_file():
             chosen.append(name)
     return chosen
 
@@ -202,7 +202,11 @@ def _markdown(repo: Path, files: list[str], check: bool, own: bool) -> tuple[lis
 
     def render(name: str, text: str) -> str:
         try:
-            return mdformat.text(text, options=options, extensions={"gfm", "tables"})
+            formatted = mdformat.text(text, options=options, extensions={"gfm", "tables"})
+            ending = options.get("end_of_line", "lf")
+            if ending == "crlf" or (ending == "keep" and "\r\n" in text):
+                formatted = formatted.replace("\n", "\r\n")
+            return formatted
         except Exception as exc:
             # Third-party extensions do not share an exception hierarchy.
             raise ValueError(f"mdformat: {exc}") from exc

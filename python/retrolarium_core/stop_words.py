@@ -126,12 +126,19 @@ class StopWords:
         return sorted({match.group().lower() for match in self._pattern.finditer(text)})
 
     def find_bytes(self, data: bytes) -> list[str]:
+        # Mask exact allowed byte spans in each supported encoding first.
+        # Alternate decoders must not resurrect the ASCII part of an allowed phrase.
+        for text in self.allowed:
+            for encoding in ("utf-8", "utf-16-le", "utf-16-be", "cp1251", "latin-1"):
+                try:
+                    token = text.encode(encoding)
+                except UnicodeEncodeError:
+                    continue
+                if token:
+                    data = re.sub(re.escape(token), lambda match: b" " * len(match[0]), data, flags=re.IGNORECASE)
         found: set[str] = set()
-        for encoding in ("utf-8", "utf-16", "cp1251"):
+        for encoding in ("utf-8", "utf-16", "cp1251", "latin-1"):
             found.update(self.find(data.decode(encoding, errors="replace")))
-        # A binary (an executable with a path in it, an image's metadata)
-        # decodes as none of those; byte for byte it still shows its ASCII.
-        found.update(self.find(data.decode("latin-1")))
         return sorted(found)
 
 
@@ -365,23 +372,20 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
         if path:
             names.add(path)
     problems = []
-    for path in sorted({path for names in paths.values() for path in names}):
-        found = words.find(path)
-        if found:
-            problems.append(f"path {path}: {', '.join(found)}")
     commits = blobs = 0
-    checked = {name for names in paths.values() for path in names for name in path.split("/")}
+    checked_trees: set[bytes] = set()
     for sha, kind, body in _batch(repo, list(paths)):
         if kind == "tree":
-            # rev-list names each object once: a blob under two names (a
-            # copy, a rename) shows the second only in its tree.
-            for name, entry in _tree_names(body, len(sha) // 2):
-                if name not in checked:
-                    checked.add(name)
-                    found = words.find(name)
-                    if found:
-                        problems.append(f"path {name} (object {entry[:10]}): {', '.join(found)}")
             continue
+        if kind == "commit":
+            tree = body.splitlines()[0]
+            if tree not in checked_trees:
+                checked_trees.add(tree)
+                for raw in _git(repo, "ls-tree", "-rz", "--name-only", sha).split(b"\0"):
+                    path = raw.decode("utf-8", "surrogateescape")
+                    found = words.find(path)
+                    if found:
+                        problems.append(f"path {path}: {', '.join(found)}")
         commits += kind == "commit"
         blobs += kind == "blob"
         found = words.find_bytes(body)

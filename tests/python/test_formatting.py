@@ -35,6 +35,19 @@ def _fake_ruff(command, *args, **kwargs):
     return subprocess.CompletedProcess(command, 0, stdout=text.replace("x=1", "x = 1").encode("utf-8"), stderr=b"")
 
 
+class MarkdownEndingsTests(unittest.TestCase):
+    def test_explicit_and_preserved_crlf(self):
+        for ending in ("keep", "crlf", "lf"):
+            with tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / ".mdformat.toml").write_text(f'end_of_line = "{ending}"')
+                path = root / "README.md"
+                path.write_bytes(b"# Sample\r\n")
+                changed, errors = formatting._markdown(root, ["README.md"], False, True)
+                self.assertEqual(errors, [])
+                self.assertEqual(path.read_bytes(), b"# Sample\n" if ending == "lf" else b"# Sample\r\n")
+
+
 class FilesForTests(unittest.TestCase):
     def test_explicit_project_files_need_no_index_and_respect_ignores(self):
         with tempfile.TemporaryDirectory() as work:
