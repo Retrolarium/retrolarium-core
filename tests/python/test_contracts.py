@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import copy
 import hashlib
 import json
@@ -178,7 +179,8 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(ContractError):
                 artifact_path(Path(directory), "../outside.json")
 
-    def test_manifest_validates_declared_files_hashes_and_asset_slices(self) -> None:
+    @contextmanager
+    def nes_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             records = {
@@ -282,6 +284,32 @@ class ContractTests(unittest.TestCase):
                 "verification": {"status": "not-run"},
             }
 
+            yield manifest, root
+
+    def test_nes_reports_belong_to_the_selected_revision(self):
+        with self.nes_manifest() as (manifest, root):
+            # Legacy, version-one reports have no input_sha256.
+            validate_disassembly_manifest(manifest, root)
+            for role in ("facts", "symbols", "pointers"):
+                with self.subTest(role=role):
+                    record = manifest[role]
+                    path = root / record["path"]
+                    doc = json.loads(path.read_bytes())
+
+                    def select_revision(identity):
+                        data = json.dumps({**doc, "input_sha256": identity}).encode()
+                        path.write_bytes(data)
+                        record["sha256"] = digest(data)
+
+                    select_revision("1" * 64)
+                    with self.assertRaisesRegex(ContractError, f"{role} input_sha256"):
+                        validate_disassembly_manifest(manifest, root)
+                    select_revision(manifest["input"]["sha256"])
+                    validate_disassembly_manifest(manifest, root)
+
+    def test_manifest_validates_declared_files_hashes_and_asset_slices(self) -> None:
+        with self.nes_manifest() as (manifest, root):
+            asset = root / "generated/assets/chr.bin"
             validate_disassembly_manifest(manifest, root)
             with self.assertRaisesRegex(ContractError, "schema"):
                 validate_disassembly_manifest(

@@ -228,6 +228,10 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
         doc = _read_json_artifact(path, role)
         if doc.get("schema") != "retrolarium.nes." + suffix or doc.get("schema_version") != 1:
             raise ContractError(f"Incorrect NES {role} schema")
+        # Early schema-v1 reports carry no input identity. When present it
+        # refers to the source cartridge, not the per-bank analysis image.
+        if "input_sha256" in doc and doc["input_sha256"] != input_sha256:
+            raise ContractError(f"NES {role} input_sha256 does not match manifest input")
 
     source = _mapping(manifest.get("source"), "source")
     units = source.get("units")

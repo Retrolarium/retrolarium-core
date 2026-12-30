@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Check NES instruction, symbol and pointer reports against the project input
+  when the reports declare a source hash.
+
 - Handle overlapping allowed phrases, verbose messages and detached history.
   Report configuration failures and find the latest Java formatter and
   PowerShell 7.
