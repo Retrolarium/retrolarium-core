@@ -531,6 +531,10 @@ def results(
     repo = repo.resolve()
     if candidates is None:
         try:
+            top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True)
+            if top.returncode:
+                raise OSError(top.stderr.decode("utf-8", "replace").strip() or "cannot find repository root")
+            repo = Path(os.fsdecode(top.stdout).strip())
             candidates = _git_files(repo)
         except OSError as exc:
             return [Result("Git", 0, error=str(exc))]

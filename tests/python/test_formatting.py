@@ -52,6 +52,24 @@ class MarkdownEndingsTests(unittest.TestCase):
 
 
 class FilesForTests(unittest.TestCase):
+    def test_subdirectory_uses_root_configuration_and_ignores(self):
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            (repo / "src").mkdir()
+            (repo / "src/main.py").write_bytes(b"x=1\n")
+            (repo / "ignored.py").write_bytes(b"x=1\n")
+            (repo / ".formatignore").write_bytes(b"ignored.py\n")
+            (repo / "ruff.toml").write_bytes(b"line-length = 100\n")
+            _REAL_RUN(["git", "init", "-q", str(repo)], check=True)
+            _REAL_RUN(["git", "-C", str(repo), "add", "-A"], check=True)
+            with (
+                mock.patch.object(formatting.shutil, "which", return_value="ruff"),
+                mock.patch.object(formatting.subprocess, "run", side_effect=_fake_ruff),
+            ):
+                found = formatting.results(repo / "src", check=True)
+            self.assertIn(formatting.Result("Python", 1, ("src/main.py",)), found)
+            self.assertEqual(next(r for r in found if r.language == "Python").files, 1)
+
     def test_explicit_project_files_need_no_index_and_respect_ignores(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

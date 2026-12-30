@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve the repository root before formatting from a subdirectory.
+
 - Match allowed Unicode phrases across byte encodings, check whole history
   trees, and replace hook links without changing their targets.
 
