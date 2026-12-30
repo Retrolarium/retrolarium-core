@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
@@ -43,7 +44,9 @@ class MarkdownEndingsTests(unittest.TestCase):
                 (root / ".mdformat.toml").write_text(f'end_of_line = "{ending}"')
                 path = root / "README.md"
                 path.write_bytes(b"# Sample\r\n")
-                changed, errors = formatting._markdown(root, ["README.md"], False, True)
+                renderer = SimpleNamespace(text=lambda text, **kwargs: text.replace("\r\n", "\n"))
+                with mock.patch.dict(sys.modules, {"mdformat": renderer}):
+                    changed, errors = formatting._markdown(root, ["README.md"], False, True)
                 self.assertEqual(errors, [])
                 self.assertEqual(path.read_bytes(), b"# Sample\n" if ending == "lf" else b"# Sample\r\n")
 
