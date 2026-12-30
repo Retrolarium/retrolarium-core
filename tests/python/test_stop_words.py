@@ -65,6 +65,14 @@ def standalone(root: Path) -> bool:
 
 
 class AllowedPhraseTests(unittest.TestCase):
+    def test_casefolded_unicode_allow_spans_preserve_other_findings(self):
+        words = StopWords(("example_corp",), ("проект ExampleCorp",))
+        for encoding in ("utf-8", "cp1251", "utf-16-le", "utf-16-be"):
+            for phrase in ("проект ExampleCorp", "ПРОЕКТ EXAMPLECORP", "Проект ExampleCorp"):
+                with self.subTest(encoding=encoding, phrase=phrase):
+                    self.assertEqual(words.find_bytes(phrase.encode(encoding)), [])
+                    self.assertEqual(words.find_bytes((phrase + " ExampleCorp").encode(encoding)), ["examplecorp"])
+
     def test_allowed_unicode_phrase_survives_alternate_decodings(self):
         words = StopWords(("example_corp",), ("проект ExampleCorp",))
         for encoding in ("utf-8", "cp1251", "utf-16"):
@@ -151,6 +159,17 @@ class ListTests(unittest.TestCase):
 
 
 class RepositoryTests(unittest.TestCase):
+    def test_history_names_are_checked_from_repository_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = repository(directory)
+            (root / "ExampleCorp.txt").write_bytes(b"ordinary content")
+            (root / "sub").mkdir()
+            (root / "sub/clean.txt").write_bytes(b"ordinary content")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "ordinary message")
+            problems, _, _ = stop_words.check_objects(root / "sub", ["HEAD"], WORDS)
+            self.assertTrue(any("ExampleCorp.txt" in str(problem) for problem in problems))
+
     def test_a_tree_and_its_paths_are_checked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = repository(directory)
@@ -254,6 +273,31 @@ class RepositoryTests(unittest.TestCase):
 
 
 class HookTests(unittest.TestCase):
+    def test_force_replaces_link_without_writing_its_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = repository(directory)
+            folder = hooks.hooks_folder(root)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = root / "script"
+            target.write_bytes(b"untouched")
+            link = folder / "pre-commit"
+            try:
+                link.symlink_to(target)
+            except OSError:
+                self.skipTest("symlinks are not available")
+            with self.assertRaises(SystemExit):
+                hooks.install(root)
+            hooks.install(root, force=True)
+            self.assertFalse(link.is_symlink())
+            self.assertEqual(target.read_bytes(), b"untouched")
+            link.unlink()
+            target.unlink()
+            link.symlink_to(target)
+            with self.assertRaises(SystemExit):
+                hooks.install(root)
+            hooks.install(root, force=True)
+            self.assertFalse(target.exists())
+
     def test_hooks_refuse_a_stop_word_and_pass_clean_work(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = repository(directory)

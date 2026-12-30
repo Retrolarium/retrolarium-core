@@ -11,7 +11,7 @@ with the Python and the retrolarium_core it was installed from:
 - pre-push: the stop words in everything the push sends.
 
 Without a stop-word list the hooks say in capitals that the stop words were
-not checked, and go on. `git commit --no-verify` and `git push --no-verify`
+not checked. Commits may continue locally; a push or a CI check fails. `git commit --no-verify` and `git push --no-verify`
 skip them. RETROLARIUM_HOOKS_MAKE=0 skips the make targets. `--env NAME=VALUE`
 (repeatable) sets a variable for the hooks and the make targets they run; the
 kit's `rltool hooks install` sets RLTOOL that way, for the game repositories.
@@ -96,10 +96,14 @@ def install(repo: Path, force: bool = False, environment: dict[str, str] | None 
     written = []
     for hook in HOOKS:
         path = folder / hook
-        if path.exists() and MARKER not in path.read_text(encoding="utf-8", errors="replace") and not force:
+        if not force and (
+            path.is_symlink() or (path.exists() and MARKER not in path.read_text(encoding="utf-8", errors="replace"))
+        ):
             raise SystemExit(f"{path} is not ours; move it away or pass --force")
     for hook in HOOKS:
         path = folder / hook
+        if path.is_symlink():
+            path.unlink()
         path.write_text(script(hook, environment), encoding="utf-8", newline="\n")
         path.chmod(0o755)
         written.append(path)

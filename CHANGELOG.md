@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Match allowed Unicode phrases across byte encodings, check whole history
+  trees, and replace hook links without changing their targets.
+
 - Check complete canonical NES bank coverage.
 
 - Preserve allowed Unicode phrases and full paths in history checks. Leave

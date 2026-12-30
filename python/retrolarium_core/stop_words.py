@@ -126,18 +126,31 @@ class StopWords:
         return sorted({match.group().lower() for match in self._pattern.finditer(text)})
 
     def find_bytes(self, data: bytes) -> list[str]:
-        # Mask exact allowed byte spans in each supported encoding first.
-        # Alternate decoders must not resurrect the ASCII part of an allowed phrase.
-        for text in self.allowed:
-            for encoding in ("utf-8", "utf-16-le", "utf-16-be", "cp1251", "latin-1"):
+        masked = bytearray(data)
+        if self._allow is not None:
+            # Match Unicode text, then mask the corresponding original bytes.
+            # Another decoding must not resurrect the ASCII part of a phrase.
+            views = [("utf-8", "surrogateescape", 0), ("cp1251", "surrogateescape", 0), ("latin-1", "strict", 0)]
+            views += [
+                (encoding, "surrogatepass", offset) for encoding in ("utf-16-le", "utf-16-be") for offset in (0, 1)
+            ]
+            for encoding, errors, offset in views:
+                raw = data[offset:]
+                if encoding.startswith("utf-16"):
+                    raw = raw[: len(raw) // 2 * 2]
                 try:
-                    token = text.encode(encoding)
-                except UnicodeEncodeError:
+                    text = raw.decode(encoding, errors=errors)
+                except UnicodeError:
                     continue
-                if token:
-                    data = re.sub(re.escape(token), lambda match: b" " * len(match[0]), data, flags=re.IGNORECASE)
+                start = 0
+                while match := self._allow.search(text, start):
+                    start = match.start() + 1
+                    first = offset + len(text[: match.start()].encode(encoding, errors=errors))
+                    last = offset + len(text[: match.end()].encode(encoding, errors=errors))
+                    masked[first:last] = b" " * (last - first)
+        data = bytes(masked)
         found: set[str] = set()
-        for encoding in ("utf-8", "utf-16", "cp1251", "latin-1"):
+        for encoding in ("utf-8", "utf-16", "utf-16-le", "utf-16-be", "cp1251", "latin-1"):
             found.update(self.find(data.decode(encoding, errors="replace")))
         return sorted(found)
 
@@ -381,7 +394,7 @@ def check_objects(repo: Path, revisions: list[str], words: StopWords) -> tuple[l
             tree = body.splitlines()[0]
             if tree not in checked_trees:
                 checked_trees.add(tree)
-                for raw in _git(repo, "ls-tree", "-rz", "--name-only", sha).split(b"\0"):
+                for raw in _git(repo, "ls-tree", "--full-tree", "-rz", "--name-only", sha).split(b"\0"):
                     path = raw.decode("utf-8", "surrogateescape")
                     found = words.find(path)
                     if found:
