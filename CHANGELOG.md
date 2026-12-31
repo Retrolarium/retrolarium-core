@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Identify malformed NES bank and projection entries by field and index.
+
 - Select external-data and tool integrations explicitly, reject incomplete
   requested runs, and keep regular tests independent of neighbouring checkouts.
 

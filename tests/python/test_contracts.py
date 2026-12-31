@@ -297,6 +297,20 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ContractError, "canonical PRG"):
                 validate_disassembly_manifest(manifest, root)
 
+    def test_nes_bank_and_projection_errors_identify_the_record(self):
+        for section, key in (("input", "projections"), ("backend", "banks")):
+            for bad in (None, [None], [dict(region="prg", canonical=True, bank=[])]):
+                with self.subTest(section=section, bad=bad), self.nes_manifest() as (manifest, root):
+                    manifest["input"]["projections"] = [
+                        dict(
+                            region="prg", canonical=True, bank=0, physical_start=0, physical_end=32767, cpu_start=32768
+                        )
+                    ]
+                    manifest[section][key] = bad
+                    field = rf"{section}\.{key}" + (r"\[0\]" if bad else "")
+                    with self.assertRaisesRegex(ContractError, field):
+                        validate_disassembly_manifest(manifest, root)
+
     def test_nes_reports_belong_to_the_selected_revision(self):
         with self.nes_manifest() as (manifest, root):
             # Legacy, version-one reports have no input_sha256.

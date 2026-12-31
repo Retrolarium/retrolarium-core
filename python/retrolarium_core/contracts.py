@@ -198,19 +198,28 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
     if not isinstance(banks, list) or not banks:
         raise ContractError("backend.banks must be a non-empty list")
     projections = input_record.get("projections", [])
-    canonical = [p for p in projections if p.get("region") == "prg" and p.get("canonical")]
-    if canonical:
+    if not isinstance(projections, list):
+        raise ContractError("input.projections must be a list")
+
+    def coordinates(record: dict[str, Any], name: str) -> tuple[int, ...]:
         fields = ("bank", "physical_start", "physical_end", "cpu_start")
-        expected = [tuple(p.get(k) for k in fields) for p in canonical]
-        actual = [tuple(b.get(k) for k in fields) for b in banks]
-        if (
-            any(not all(_integer(v) for v in row) for row in actual)
-            or set(expected) != set(actual)
-            or len(expected) != len(actual)
-        ):
+        for field in fields:
+            if not _integer(record.get(field)):
+                raise ContractError(f"{name}.{field} must be an integer")
+        return tuple(record[field] for field in fields)
+
+    expected = []
+    for index, value in enumerate(projections):
+        name = f"input.projections[{index}]"
+        projection = _mapping(value, name)
+        if projection.get("region") == "prg" and projection.get("canonical"):
+            expected.append(coordinates(projection, name))
+    banks = [_mapping(value, f"backend.banks[{index}]") for index, value in enumerate(banks)]
+    if expected:
+        actual = [coordinates(bank, f"backend.banks[{index}]") for index, bank in enumerate(banks)]
+        if sorted(expected) != sorted(actual):
             raise ContractError("backend.banks does not cover canonical PRG projections")
-    for index, value in enumerate(banks):
-        bank = _mapping(value, f"backend.banks[{index}]")
+    for index, bank in enumerate(banks):
         check_file(
             analysis_root,
             {
