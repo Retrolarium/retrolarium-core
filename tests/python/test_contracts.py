@@ -515,6 +515,25 @@ class MegaDriveContractTests(unittest.TestCase):
     def test_a_complete_project_validates(self) -> None:
         validate_disassembly_manifest(self.manifest, self.root)
 
+    def test_current_recipe_preserves_every_z80_copy_resource(self):
+        manifest = self.manifest
+        manifest["operations"]["build"]["recipe"] = "asl-p2bin-v1"
+        asset = write(self.root, "generated/assets/z80.bin", bytes((0,)))
+        manifest["assets"]["items"].append(
+            {
+                "id": "z80",
+                **asset,
+                "kind": "z80_program",
+                "rom_file_offset": 0x300,
+                "size": 1,
+                "address": {"space": "z80", "start": 0, "end": 0},
+            }
+        )
+        validate_disassembly_manifest(manifest, self.root)
+        manifest["assets"]["items"].pop()
+        with self.assertRaisesRegex(ContractError, "emitted Z80 resources"):
+            validate_disassembly_manifest(manifest, self.root)
+
     def test_nonzero_rom_origin(self):
         manifest = self.manifest
         manifest["input"]["header"] = {"rom_start": 0x1000}

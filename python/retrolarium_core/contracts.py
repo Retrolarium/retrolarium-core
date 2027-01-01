@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 import json
 from functools import partial
 from pathlib import Path
@@ -665,6 +666,24 @@ def validate_megadrive_disassembly_manifest(
     if main["analysis_input_sha256"] != input_sha256:
         raise ContractError("68000 analysis input differs from project input")
     _validate_megadrive_assets(manifest, root, input_size, rom.read_bytes())
+    # Current bundled recipes emit one resource per copy fragment. Older
+    # hand-written projects may keep the bytes in their source modules.
+    operation = _mapping(_mapping(manifest.get("operations"), "operations").get("build"), "operations.build")
+    if operation.get("recipe") == "asl-p2bin-v1":
+        expected_fragments = Counter(
+            (edge["source"]["start"] - origin, edge["size"], edge["target"]["start"], edge["payload_sha256"])
+            for edge in edges
+        )
+        emitted_fragments = Counter()
+        for item in manifest["assets"]["items"]:
+            if item.get("kind") != "z80_program":
+                continue
+            address = _mapping(item.get("address"), "Z80 asset address")
+            if address.get("space") != "z80" or not _integer(address.get("start")):
+                raise ContractError("invalid emitted Z80 address")
+            emitted_fragments[(item["rom_file_offset"], item["size"], address["start"], item["sha256"])] += 1
+        if emitted_fragments != expected_fragments:
+            raise ContractError("emitted Z80 resources differ from the analysis copy fragments")
     source = _mapping(manifest.get("source"), "source")
     if source.get("dialect") not in {"asm68k-exact-first", "asl-exact-first"}:
         raise ContractError("unsupported Mega Drive source dialect")

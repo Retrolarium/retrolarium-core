@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Match emitted Z80 resource fragments to the analysis edges for current Mega
+  Drive recipes, retaining legacy source-only compatibility.
+
 - Require a canonical PRG bank when an NES manifest declares projections.
 
 - Identify malformed NES bank and projection entries by field and index.
