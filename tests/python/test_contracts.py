@@ -297,6 +297,18 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ContractError, "canonical PRG"):
                 validate_disassembly_manifest(manifest, root)
 
+    def test_nes_mirror_requires_a_canonical_bank(self):
+        with self.nes_manifest() as (manifest, root):
+            bank = manifest["backend"]["banks"][0]
+            coordinates = dict(bank=0, physical_start=0, physical_end=16383, cpu_start=49152)
+            bank.update(coordinates)
+            projections = [dict(coordinates, region="prg", canonical=False, cpu_start=32768)]
+            manifest["input"]["projections"] = projections
+            with self.assertRaisesRegex(ContractError, "canonical PRG"):
+                validate_disassembly_manifest(manifest, root)
+            projections.append(dict(coordinates, region="prg", canonical=True))
+            validate_disassembly_manifest(manifest, root)
+
     def test_nes_bank_and_projection_errors_identify_the_record(self):
         for section, key in (("input", "projections"), ("backend", "banks")):
             for bad in (None, [None], [dict(region="prg", canonical=True, bank=[])]):

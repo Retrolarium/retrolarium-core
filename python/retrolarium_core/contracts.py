@@ -215,6 +215,10 @@ def validate_nes_disassembly_manifest(manifest: dict[str, Any], root: Path, *, v
         if projection.get("region") == "prg" and projection.get("canonical"):
             expected.append(coordinates(projection, name))
     banks = [_mapping(value, f"backend.banks[{index}]") for index, value in enumerate(banks)]
+    # Legacy reports have no projections. A declared map must include a
+    # canonical PRG view, even when it also describes mirrored banks.
+    if projections and not expected:
+        raise ContractError("input.projections has no canonical PRG projection")
     if expected:
         actual = [coordinates(bank, f"backend.banks[{index}]") for index, bank in enumerate(banks)]
         if sorted(expected) != sorted(actual):

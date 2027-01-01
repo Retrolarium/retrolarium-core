@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Require a canonical PRG bank when an NES manifest declares projections.
+
 - Identify malformed NES bank and projection entries by field and index.
 
 - Select external-data and tool integrations explicitly, reject incomplete
